@@ -53,6 +53,8 @@ const SCRIPT: &str = include_str!("web/app.js");
 const STYLE: &str = include_str!("web/app.css");
 const MARK: &str = include_str!("../assets/brand/relevo-mark.svg");
 const FAVICON: &str = include_str!("../assets/brand/relevo-mark-small.svg");
+/// Geist, the page's one font (assets/fonts/README.md).
+const FONT: &[u8] = include_bytes!("../assets/fonts/geist.woff2");
 
 /// What every answer carries: nothing is kept, nothing runs or loads but this server's own
 /// files, nothing is framed, sniffed, told where it came from, or readable by another origin.
@@ -222,6 +224,7 @@ pub fn router(web: Arc<Web>) -> Router {
             "/favicon.svg",
             get(|| async { asset("image/svg+xml", FAVICON) }),
         )
+        .route("/geist.woff2", get(|| async { asset("font/woff2", FONT) }))
         .route("/api/timeline", get(timeline))
         .route("/api/timeline/threads/{id}", get(thread))
         .fallback(|| async { refused(StatusCode::NOT_FOUND, "NOT_FOUND", "no such route") })
@@ -232,7 +235,7 @@ pub fn router(web: Arc<Web>) -> Router {
         .with_state(web)
 }
 
-fn asset(content_type: &'static str, body: &'static str) -> Response {
+fn asset(content_type: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
@@ -757,11 +760,19 @@ mod tests {
                 "http://",
                 "https://",
                 "@import",
-                "url(",
             ] {
                 assert!(!file.contains(bad), "{name} has {bad}");
             }
         }
+        // The one `url(` is the font, this server's own file.
+        assert!(!INDEX.contains("url(") && !SCRIPT.contains("url("));
+        assert_eq!(STYLE.matches("url(").count(), 1);
+        assert!(STYLE.contains("src: url(/geist.woff2) format(\"woff2\");"));
+        // Geist first, the system's sans-serif while it loads; code stays in the system's monospace.
+        assert!(STYLE.contains("--sans: \"Geist\", system-ui,"));
+        assert!(rule("@font-face {").contains("font-display: swap"));
+        let mono = STYLE.lines().find(|l| l.contains("--mono:")).unwrap();
+        assert!(!mono.contains("Geist"), "{mono}");
         // The only scripts are files of this server's.
         assert_eq!(INDEX.matches("<script").count(), 1);
         assert!(INDEX.contains(r#"<script src="/app.js" defer></script>"#));

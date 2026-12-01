@@ -1,5 +1,10 @@
-/* relevo web: the timeline (docs/web.md, docs/design/web-sketch.html). System fonts only; dark
+/* relevo web: the timeline (docs/web.md, docs/design/web-sketch.html). One font, Geist, served by
+   the binary (assets/fonts/), the system's while it loads; code in the system's monospace. Dark
    and light follow the system. All text is at least 4.5:1 on its background. */
+@font-face {
+  font-family: "Geist"; src: url(/geist.woff2) format("woff2");
+  font-weight: 400 700; font-style: normal; font-display: swap;
+}
 :root {
   color-scheme: dark light;
   --bg: #0b0c0f; --text: #e7e9ee; --body: #b9bec8; --faint: #7f8896; --line: #1c1f26;
@@ -9,7 +14,7 @@
   --ghost-mix: 25%;
   --pill: #f5c451; --pill-text: #1a1405; --pill-dot: rgba(26, 20, 5, .7);
   --thread-line: color-mix(in srgb, var(--faint) 35%, transparent);
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: light) {
