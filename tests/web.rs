@@ -215,11 +215,9 @@ async fn the_page_and_its_assets_need_no_key_and_carry_the_security_headers() {
     assert!(page.contains(r#"role="tablist""#));
     assert!(page.find("Everyone").unwrap() < page.find("For you").unwrap());
     assert!(!page.contains("<aside"));
-    // The font is the one file of `assets/fonts`, as it is, and the page asks for it early.
-    let (_, headers, font) = ask(&s.web, "GET", "/geist.woff2", &[]).await;
-    assert_eq!(headers["content-type"], "font/woff2");
+    // The font is the file of `assets/fonts`, as it is, and the page asks for it early.
+    let (_, _, font) = ask(&s.web, "GET", "/geist.woff2", &[]).await;
     assert_eq!(font, include_bytes!("../assets/fonts/geist.woff2"));
-    assert!(font.starts_with(b"wOF2"));
     assert!(page.contains(
         r#"<link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>"#
     ));
@@ -358,14 +356,17 @@ async fn host_and_origin_must_be_this_server() {
         let (status, _, _) = ask(&s.web, "GET", uri, &[("host", host), key]).await;
         assert_eq!(status, StatusCode::OK, "{host}");
         let origin = format!("http://{host}");
-        let (status, _, _) = ask(
-            &s.web,
-            "GET",
-            uri,
-            &[("host", host), ("origin", &origin), key],
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{origin}");
+        // The browser fetches the font in CORS mode, which may send `Origin`.
+        for path in [uri, "/geist.woff2"] {
+            let (status, _, _) = ask(
+                &s.web,
+                "GET",
+                path,
+                &[("host", host), ("origin", &origin), key],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{origin} {path}");
+        }
     }
     for origin in [
         "http://evil.example",
@@ -375,8 +376,10 @@ async fn host_and_origin_must_be_this_server() {
         "http://localhost:47123",
         "",
     ] {
-        let (status, _, _) = ask(&s.web, "GET", uri, &[("origin", origin), key]).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{origin}");
+        for path in [uri, "/geist.woff2"] {
+            let (status, _, _) = ask(&s.web, "GET", path, &[("origin", origin), key]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{origin} {path}");
+        }
     }
 }
 

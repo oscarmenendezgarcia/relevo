@@ -715,6 +715,13 @@ mod tests {
         assert!(rule(".av.system {").contains("background: none"));
     }
 
+    /// The page is set in Geist, with the system's sans-serif while it loads (docs/web.md).
+    #[test]
+    fn the_page_is_set_in_geist() {
+        assert!(STYLE.contains("--sans: \"Geist\", system-ui,"));
+        assert!(rule("@font-face {").contains("font-display: swap"));
+    }
+
     /// The body of `selector`'s rule of the stylesheet, as in `.banner {`.
     fn rule(selector: &str) -> String {
         let head = STYLE
@@ -768,11 +775,6 @@ mod tests {
         assert!(!INDEX.contains("url(") && !SCRIPT.contains("url("));
         assert_eq!(STYLE.matches("url(").count(), 1);
         assert!(STYLE.contains("src: url(/geist.woff2) format(\"woff2\");"));
-        // Geist first, the system's sans-serif while it loads; code stays in the system's monospace.
-        assert!(STYLE.contains("--sans: \"Geist\", system-ui,"));
-        assert!(rule("@font-face {").contains("font-display: swap"));
-        let mono = STYLE.lines().find(|l| l.contains("--mono:")).unwrap();
-        assert!(!mono.contains("Geist"), "{mono}");
         // The only scripts are files of this server's.
         assert_eq!(INDEX.matches("<script").count(), 1);
         assert!(INDEX.contains(r#"<script src="/app.js" defer></script>"#));

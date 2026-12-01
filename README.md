@@ -206,7 +206,7 @@ Release binaries exist for Linux (x86_64 and ARM64, glibc 2.35 or newer) and mac
 
 ## License
 
-Relevo is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+Relevo is licensed under the Apache License 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE). The font of `relevo web`, Geist, is under the SIL Open Font License 1.1 ([assets/fonts/OFL.txt](assets/fonts/OFL.txt)).
 
 ---
 

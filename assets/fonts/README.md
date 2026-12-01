@@ -2,7 +2,7 @@
 
 `geist.woff2` is [Geist](https://github.com/vercel/geist-font) 1.800 (SIL Open Font License 1.1, `OFL.txt`), the one font of `relevo web` (docs/web.md). It is compiled into the binary and served at `/geist.woff2`.
 
-It is cut down from `Geist[wght].ttf` of [google/fonts](https://github.com/google/fonts/tree/main/ofl/geist) (fontTools 4.64): one variable file, weights 400 to 700, Latin and Latin Extended (the ranges Google Fonts uses), with tabular figures (`tnum`) kept.
+It is cut down from `Geist[wght].ttf` of [google/fonts](https://github.com/google/fonts/tree/main/ofl/geist) (fontTools 4.64): one variable file, weights 400 to 700, Latin and Latin Extended (the ranges Google Fonts uses) and the arrows `U+2190-2199`, with the features `tnum` (tabular figures) and `case` kept, and the name table whole: it holds the copyright and the licence. fontTools needs `brotli` to write woff2.
 
 ```sh
 fonttools varLib.instancer 'Geist[wght].ttf' wght=400:700 -o geist-400-700.ttf
