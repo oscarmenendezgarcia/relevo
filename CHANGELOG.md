@@ -13,6 +13,9 @@
 **`relevo web` is calmer.**
 - The *Waiting on you* pill is tinted (amber text and dot on a faint amber ground) instead of solid; *Needs you* and *The rest* are bold and in the text colour, no longer grey; a row gets a faint background under the mouse; the chosen tab is clear in the dark theme; less empty space under the header; on a phone the teams' filters start a line of their own.
 
+**Opening a thread in `relevo web` is smooth.**
+- A thread opens once: the row stays as it is until its conversation comes (dimmed if that takes a moment), then grows to its new height while the conversation fades in; closing is quicker. Opened or closed again on the way, it goes on from where it is. Switching a tab or a filter dims the rows shown until the next ones come, and nothing moves meanwhile. With *reduce motion* set, rows open and close at once.
+
 **For admins**
 - Take a `relevo backup` first. The database moves from layout 10 to 11 when `relevo serve` starts: it takes the key (`RELEVO_KEY_FILE`, else `~/.config/relevo-server/server.key`), making it if missing, encrypts what the database holds, and rewrites it so no plain text is left in its files. That backup, and the ones before, stay plain. 0.8.x refuses a database of layout 11 (docs/install.md, part 6).
 - An encrypted database never gets a new key: with its key missing or another one, `serve` refuses to start and says so, and `relevo check-db` checks the key too. The admin commands need no key.
