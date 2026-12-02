@@ -1,0 +1,428 @@
+//! A thread's page, `GET /s/<secret>` (docs/protocol.md, "Links"), through the HTTP router: what
+//! it shows and what it keeps out, its headers, one page for every link that does not work, the
+//! limits by address, and `--links false`.
+
+use std::collections::HashMap;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Request, StatusCode};
+use http_body_util::BodyExt;
+use relevo::{App, Clock, api, db};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+const T0: i64 = 1_794_134_460; // 2026-11-08T10:41:00Z
+const BASE: &str = "https://relevo.test:7878";
+
+struct Team {
+    app: Arc<App>,
+    tokens: HashMap<String, String>,
+}
+
+/// Ana, Bob, Carl (a bot) and Dave, links on unless `links` is false.
+fn team(links: bool) -> Team {
+    let app = App::new(db::open(":memory:").unwrap(), Clock::fixed(T0), 5);
+    if links {
+        app.links_on(BASE);
+    }
+    let mut tokens = HashMap::new();
+    {
+        let conn = app.db();
+        for h in ["ana", "bob", "carl", "dave"] {
+            let token = db::invite(&conn, h, &h.to_uppercase(), None, "laptop", T0).unwrap();
+            tokens.insert(h.to_string(), token.secret);
+        }
+        db::set_bot(&conn, "carl", true).unwrap();
+    }
+    Team { app, tokens }
+}
+
+struct Page {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: String,
+}
+
+impl Team {
+    async fn send(&self, who: &str, body: Value) -> Value {
+        let req = Request::post("/api/send")
+            .header("content-type", "application/json")
+            .header("authorization", format!("Bearer {}", self.tokens[who]))
+            .header("relevo-mentions", "1")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let res = api::router(self.app.clone()).oneshot(req).await.unwrap();
+        let status = res.status();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(status, StatusCode::OK, "{v}");
+        v
+    }
+
+    /// The page at `path`, asked from `peer`.
+    async fn open_as(&self, method: &str, path: &str, peer: &str) -> Page {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        let res = api::router(self.app.clone()).oneshot(req).await.unwrap();
+        let (status, headers) = (res.status(), res.headers().clone());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        Page {
+            status,
+            headers,
+            body: String::from_utf8_lossy(&bytes).into_owned(),
+        }
+    }
+
+    async fn open(&self, link: &str) -> Page {
+        self.open_as("GET", &path(link), "10.0.0.1:4000").await
+    }
+
+    /// Everything the database keeps about who has what of a thread.
+    fn state(&self) -> Vec<String> {
+        let conn = self.app.db();
+        let mut out = Vec::new();
+        for table in [
+            "participants",
+            "session_threads",
+            "sessions",
+            "threads",
+            "notes",
+        ] {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}")).unwrap();
+            let n = stmt.column_count();
+            let rows = stmt
+                .query_map([], |r| {
+                    (0..n)
+                        .map(|i| {
+                            r.get::<_, rusqlite::types::Value>(i)
+                                .map(|v| format!("{v:?}"))
+                        })
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })
+                .unwrap();
+            for row in rows {
+                out.push(format!("{table}: {}", row.unwrap().join(", ")));
+            }
+        }
+        out
+    }
+}
+
+/// The path of a link.
+fn path(link: &str) -> String {
+    link.strip_prefix(BASE).unwrap_or(link).to_string()
+}
+
+/// A thread of Ana's with Bob, a note of Carl's (a bot) in it, and its link.
+async fn thread(t: &Team) -> (String, String) {
+    let sent = t
+        .send(
+            "ana",
+            json!({ "text": "@bob Roadmap <script>alert(1)</script>\n\nThree candidates:\n- Invite links\n- **Retention**, *maybe*\n\n```\nlet x = \"<b>\";\n```" }),
+        )
+        .await;
+    let id = sent["thread"].as_str().unwrap().to_string();
+    t.send(
+        "bob",
+        json!({ "thread": id, "text": "@carl Rough: `/join` is there. <img src=x onerror=alert(2)>" }),
+    )
+    .await;
+    t.send(
+        "carl",
+        json!({ "thread": id, "text": "@ana weekly digest: [x](javascript:alert(3)) \"quoted\" 'single'" }),
+    )
+    .await;
+    // With links off, the link it has all the same.
+    let conn = t.app.db();
+    let sealed: Vec<u8> = conn
+        .query_row("SELECT link_enc FROM threads WHERE id = ?1", [&id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let link = relevo::link::url(BASE, t.app.key(), &id, &sealed).unwrap();
+    drop(conn);
+    (id, link)
+}
+
+#[tokio::test]
+async fn the_page_shows_the_thread_escaped_with_strict_headers() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let page = t.open(&link).await;
+    assert_eq!(page.status, StatusCode::OK, "{}", page.body);
+    let h = |name: &str| page.headers[name].to_str().unwrap().to_string();
+    assert_eq!(h("content-type"), "text/html; charset=utf-8");
+    let csp = h("content-security-policy");
+    assert!(
+        csp.starts_with("default-src 'none'; style-src 'sha256-"),
+        "{csp}"
+    );
+    assert!(
+        csp.ends_with(
+            "; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        ),
+        "{csp}"
+    );
+    assert!(
+        !csp.contains("script-src") && !csp.contains("unsafe"),
+        "{csp}"
+    );
+    assert_eq!(h("cache-control"), "no-store");
+    assert_eq!(h("referrer-policy"), "no-referrer");
+    assert_eq!(h("x-frame-options"), "DENY");
+    assert_eq!(h("x-content-type-options"), "nosniff");
+    assert_eq!(h("x-robots-tag"), "noindex, nofollow");
+    let body = &page.body;
+    assert!(body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
+    assert!(body.contains("<meta name=\"referrer\" content=\"no-referrer\">"));
+
+    // The thread: its title, who takes part, every note with its author, `via` and time.
+    assert!(
+        body.contains("<title>@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt; · Relevo</title>")
+    );
+    assert!(body.contains("<h1>@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt;</h1>"));
+    assert!(
+        body.contains("<p class=\"meta\">ANA, BOB and a bot · 3 notes · 8 Nov</p>"),
+        "{body}"
+    );
+    assert!(body.contains("<b title=\"CARL\">CARL</b><span class=\"bot\">bot</span>"));
+    assert!(body.contains("datetime=\"2026-11-08T10:41:00Z\""));
+    assert!(body.contains(">8 Nov, "));
+    assert!(body.contains("<span class=\"ro\">Read-only</span>"));
+    assert!(body.contains("Current as of 8 Nov, "));
+    // The notes, as relevo web renders them, and every tag in them escaped.
+    assert!(body.contains(
+        "<ul><li>Invite links</li><li><strong>Retention</strong>, <em>maybe</em></li></ul>"
+    ));
+    assert!(body.contains("<pre><code>let x = &quot;&lt;b&gt;&quot;;</code></pre>"));
+    assert!(body.contains("<code>/join</code> is there. &lt;img src=x onerror=alert(2)&gt;"));
+    assert!(body.contains("[x](javascript:alert(3)) &quot;quoted&quot; &#39;single&#39;"));
+    assert!(body.contains("<span class=\"mention\">@ana</span>"));
+    // Nothing runs, nothing links out, no attribute is made from a note.
+    for bad in [
+        "<script",
+        "<img",
+        "<a ",
+        "<iframe",
+        "onerror=\"",
+        " href=\"",
+        " src=\"",
+    ] {
+        assert!(!body.contains(bad), "{bad} in {body}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_shows_nothing_else_and_changes_nothing() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    // Another thread, Ana's with Dave, and a global one.
+    t.send("ana", json!({ "text": "@dave Salary review, just us" }))
+        .await;
+    let global = t
+        .send("ana", json!({ "text": "Office closed Friday" }))
+        .await;
+    t.send(
+        "bob",
+        json!({ "thread": global["thread"], "text": "Thanks" }),
+    )
+    .await;
+
+    let before = t.state();
+    let page = t.open(&link).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(!page.body.contains("Salary") && !page.body.contains("DAVE"));
+    // Opening it delivers, claims and handles nothing, and writes nothing in the thread.
+    assert_eq!(t.state(), before);
+
+    // A global thread names those who wrote in it, not everyone it reached.
+    let page = t.open(global["link"].as_str().unwrap()).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(
+        page.body
+            .contains("<p class=\"meta\">ANA and BOB · 2 notes · 8 Nov</p>")
+    );
+    assert!(!page.body.contains("CARL") && !page.body.contains("DAVE"));
+}
+
+#[tokio::test]
+async fn every_link_that_does_not_work_gets_the_same_page() {
+    let t = team(true);
+    let (id, link) = thread(&t).await;
+    let renewed = {
+        let req = Request::post(format!("/api/threads/{id}/link"))
+            .header("authorization", format!("Bearer {}", t.tokens["ana"]))
+            .body(Body::empty())
+            .unwrap();
+        let res = api::router(t.app.clone()).oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        let v: Value = serde_json::from_slice(&bytes).unwrap();
+        v["link"].as_str().unwrap().to_string()
+    };
+    assert_eq!(t.open(&renewed).await.status, StatusCode::OK);
+
+    let made_up = "/s/AAAAAAAAAAAAAAAAAAAAAA";
+    let pages = [
+        t.open(&link).await, // replaced
+        t.open(made_up).await,
+        t.open("/s/not-a-secret").await,
+        t.open(&format!("/s/{id}")).await, // the thread's id is no secret
+        t.open("/s/%FF%FE").await,
+    ];
+    let off = team(false);
+    let (_, off_link) = thread(&off).await;
+    let off_page = off.open(&off_link).await;
+    for page in pages.iter().chain([&off_page]) {
+        assert_eq!(page.status, StatusCode::NOT_FOUND);
+        assert_eq!(page.body, pages[0].body);
+        assert_eq!(
+            page.headers["content-security-policy"],
+            pages[0].headers["content-security-policy"]
+        );
+        assert_eq!(page.headers["x-robots-tag"], "noindex, nofollow");
+        assert_eq!(page.headers["cache-control"], "no-store");
+    }
+    let body = &pages[0].body;
+    assert!(body.contains("<h1>This link no longer works</h1>"));
+    assert!(body.contains("Ask whoever sent it for a new one."));
+    assert!(!body.contains("Roadmap") && !body.contains("ANA") && !body.contains("Read-only"));
+}
+
+#[tokio::test]
+async fn ten_failures_refuse_the_address_for_an_hour_and_no_one_else() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    // Links that work do not count.
+    for _ in 0..12 {
+        assert_eq!(t.open(&link).await.status, StatusCode::OK);
+    }
+    for i in 0..10 {
+        let page = t
+            .open_as(
+                "GET",
+                &format!("/s/AAAAAAAAAAAAAAAAAAAAA{i}"),
+                "10.0.0.1:4000",
+            )
+            .await;
+        assert_eq!(page.status, StatusCode::NOT_FOUND, "try {i}");
+    }
+    // The 11th try is refused, even with a link that works; the page names no thread.
+    let refused = t.open(&link).await;
+    assert_eq!(refused.status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(refused.body.contains("Too many tries") && !refused.body.contains("Roadmap"));
+    assert_eq!(refused.headers["cache-control"], "no-store");
+    // Another address is counted on its own.
+    let other = t.open_as("GET", &path(&link), "10.0.0.2:4000").await;
+    assert_eq!(other.status, StatusCode::OK);
+    // Invitations keep their own count.
+    let join = t.open_as("GET", "/join/AAAA-AAAA", "10.0.0.1:4000").await;
+    assert_eq!(join.status, StatusCode::NOT_FOUND);
+    // An hour later, the address may try again.
+    t.app.clock.advance(3600);
+    assert_eq!(t.open(&link).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn an_address_gets_60_pages_a_minute() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    for i in 0..60 {
+        assert_eq!(t.open(&link).await.status, StatusCode::OK, "page {i}");
+    }
+    assert_eq!(t.open(&link).await.status, StatusCode::TOO_MANY_REQUESTS);
+    let other = t.open_as("GET", &path(&link), "10.0.0.2:4000").await;
+    assert_eq!(other.status, StatusCode::OK);
+    t.app.clock.advance(60);
+    assert_eq!(t.open(&link).await.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn links_off_count_no_tries() {
+    let t = team(false);
+    let (_, link) = thread(&t).await;
+    for _ in 0..15 {
+        assert_eq!(t.open(&link).await.status, StatusCode::NOT_FOUND);
+    }
+}
+
+#[tokio::test]
+async fn head_answers_as_get_without_a_body() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let page = t.open_as("HEAD", &path(&link), "10.0.0.1:4000").await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.is_empty());
+    assert_eq!(page.headers["x-robots-tag"], "noindex, nofollow");
+    let gone = t
+        .open_as("HEAD", "/s/AAAAAAAAAAAAAAAAAAAAAA", "10.0.0.1:4000")
+        .await;
+    assert_eq!(gone.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn geist_is_served_beside_the_page() {
+    let t = team(true);
+    for path in ["/s/geist.woff2", "/s/geist-italic.woff2"] {
+        let font = t.open_as("GET", path, "10.0.0.1:4000").await;
+        assert_eq!(font.status, StatusCode::OK);
+        assert_eq!(font.headers["content-type"], "font/woff2");
+        assert_eq!(font.headers["x-content-type-options"], "nosniff");
+    }
+    // The page's style names them by a relative address, so a proxy's path prefix keeps working.
+    let (_, link) = thread(&t).await;
+    let page = t.open(&link).await;
+    assert!(
+        page.body
+            .contains("src: url(geist.woff2) format(\"woff2\")")
+    );
+}
+
+#[derive(Clone, Default)]
+struct Logs(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Logs {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_secret_is_never_logged() {
+    let logs = Logs::default();
+    let writer = logs.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(move || writer.clone())
+        .finish();
+    // For the whole of this test binary (the other tests' lines only add to what is checked).
+    tracing::subscriber::set_global_default(subscriber).unwrap();
+
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let secret = path(&link).trim_start_matches("/s/").to_string();
+    assert_eq!(t.open(&link).await.status, StatusCode::OK);
+    let made_up = "BBBBBBBBBBBBBBBBBBBBBB";
+    assert_eq!(
+        t.open(&format!("/s/{made_up}")).await.status,
+        StatusCode::NOT_FOUND
+    );
+    let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
+    assert!(logs.contains("thread page"), "{logs}");
+    assert!(!logs.contains(&secret) && !logs.contains(made_up), "{logs}");
+    assert!(!logs.contains("Roadmap"), "{logs}");
+}
