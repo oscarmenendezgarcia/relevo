@@ -4,7 +4,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { parseNote, parseInline, toDom, noteHeader, preview, rowText, leadingMentions, pickKey, askShown, focusAfter, togglesRow, rowKeydown, addedThreads, convoUpdates, short, noteTime, ago, absolute } = require(
+const { parseNote, parseInline, toDom, noteHeader, preview, rowText, leadingMentions, pickKey, askShown, focusAfter, togglesRow, rowKeydown, addedThreads, convoUpdates, rowState, short, noteTime, ago, absolute } = require(
   path.join(__dirname, '..', '..', 'src', 'web', 'app.js')
 );
 
@@ -398,6 +398,21 @@ check('a note by a bot says bot after the name, as text a screen reader reads', 
   // Anyone else: the header as before, with no tag.
   const other = noteHeader(fakeDocument(), 'Ana <b>', false, 'Claude Code', time);
   assert.equal(show(other), '<div.who><b>Ana &lt;b></b><span>via Claude Code</span><time>3m</time></div>');
+});
+
+check('a row asked open waits closed up for its conversation, so it changes height once', () => {
+  const replies = { notes: 3, first_note: { truncated: false } };
+  const cut = { notes: 1, first_note: { truncated: true } };
+  const whole = { notes: 1, first_note: { truncated: false } };
+  for (const t of [replies, cut, whole]) assert.equal(rowState(t, false, false, false), 'collapsed');
+  // Replies, or a first note cut by the server: busy until the conversation comes.
+  assert.equal(rowState(replies, true, false, false), 'busy');
+  assert.equal(rowState(cut, true, false, false), 'busy');
+  assert.equal(rowState(replies, true, true, false), 'open');
+  // A failure opens it, to say so and offer to try again; it stays open while that runs.
+  assert.equal(rowState(replies, true, false, true), 'open');
+  // A note shown whole needs nothing more: it opens at once.
+  assert.equal(rowState(whole, true, false, false), 'open');
 });
 
 Promise.all(pending).then(

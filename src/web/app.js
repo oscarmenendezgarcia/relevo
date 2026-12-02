@@ -405,6 +405,15 @@ function convoUpdates(convos, open, threads) {
   };
 }
 
+/// How a row shows. Not `asked` open: `collapsed`, closed up. Asked open: `open`, unless it needs
+/// its conversation (it has replies, or its first note was cut) and that is not `loaded` yet, nor
+/// `failed`: then it is `busy`, closed up still, so that it changes height once, when it comes.
+function rowState(t, asked, loaded, failed) {
+  if (!asked) return 'collapsed';
+  const needs = t.notes > 1 || Boolean(t.first_note && t.first_note.truncated);
+  return needs && !loaded && !failed ? 'busy' : 'open';
+}
+
 /// One @mention at the start of a note (a handle, maybe with a context), and what separates it
 /// from the next.
 const LEADING_MENTION = /^@[A-Za-z0-9][A-Za-z0-9_-]{1,31}(?:\/[A-Za-z0-9._@/-]*)?[\s,:;]*/;
@@ -454,6 +463,7 @@ if (typeof module === 'object' && module.exports) {
     rowKeydown,
     addedThreads,
     convoUpdates,
+    rowState,
     short,
     noteTime,
     ago,
@@ -509,6 +519,9 @@ if (typeof document !== 'undefined') {
     convoLoading: new Set(),
     convoFailed: new Set(),
     opening: null,
+    // Rows the person opened or closed: when drawn again, their height goes from what it was to
+    // what it is now. Kept while the row waits for its conversation.
+    resize: new Set(),
     // Threads whose Waiting on you pill has already grown in, so a refresh doesn't replay it.
     reached: new Set(),
     growing: 0,
@@ -698,7 +711,10 @@ if (typeof document !== 'undefined') {
       const isNew = (t) => again && !before.has(t.id);
       const fresh = new Set(all.filter((t) => isNew(t) || (again && before.get(t.id).notes !== t.notes)).map((t) => t.id));
       const added = new Set(all.filter(isNew).map((t) => t.id)).size;
-      if (state.loading) state.open.clear();
+      if (state.loading) {
+        state.open.clear();
+        state.resize.clear();
+      }
       state.data = got.first;
       state.names = Object.assign({}, state.names, needs ? needs.first.names : {}, got.first.names);
       if (needs) knowBots(needs.first);
@@ -862,6 +878,7 @@ if (typeof document !== 'undefined') {
       if (state.convoFailed.has(t.id) && !state.convoLoading.has(t.id)) {
         const retry = el('button', 'retry', 'Try again');
         retry.onclick = () => {
+          state.resize.add(t.id);
           loadConvo(t.id);
           renderFeed();
         };
@@ -898,16 +915,19 @@ if (typeof document !== 'undefined') {
   }
 
   function row(t) {
-    const open = state.open.has(t.id);
+    const asked = state.open.has(t.id);
+    const shows = rowState(t, asked, state.convos.has(t.id), state.convoFailed.has(t.id));
+    const open = shows === 'open';
     const full = open ? state.convos.get(t.id) : null;
     const first = (full && full.notes && full.notes[0]) ? full.notes[0] : t.first_note;
-    const cls = 'card' + (open ? ' open' : '');
+    const cls = 'card' + (open ? ' open' : '') + (shows === 'busy' ? ' busy' : '');
     const a = el('article', cls);
     a.dataset.id = t.id;
     a.setAttribute('role', 'button');
     a.setAttribute('tabindex', '0');
-    a.setAttribute('aria-expanded', String(open));
-    if (open) a.setAttribute('aria-controls', 'convo-' + t.id);
+    a.setAttribute('aria-expanded', String(asked));
+    if (asked) a.setAttribute('aria-controls', 'convo-' + t.id);
+    if (shows === 'busy') a.setAttribute('aria-busy', 'true');
 
     // Opener message
     const hasReplies = t.notes > 1;
@@ -1006,6 +1026,7 @@ if (typeof document !== 'undefined') {
 
   function toggle(id) {
     if (state.loading) return;
+    state.resize.add(id);
     if (state.open.has(id)) state.open.delete(id);
     else {
       state.open.add(id);
@@ -1054,6 +1075,19 @@ if (typeof document !== 'undefined') {
     return 'For you: ' + SHOWS.find(([s]) => s === state.show)[1];
   }
 
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const EASE_OUT = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim() || 'ease-out';
+
+  /// A row the person opened or closed goes from the height it had (where it is, if it was still
+  /// moving) to its new one: opening 240 ms, closing faster. Its content is clipped meanwhile.
+  function resize(r, from) {
+    const to = r.getBoundingClientRect().height;
+    if (from === to || calm.matches) return;
+    r.classList.add('sizing');
+    const a = r.animate({ height: [from + 'px', to + 'px'] }, { duration: to > from ? 240 : 160, easing: EASE_OUT });
+    a.onfinish = a.oncancel = () => r.classList.remove('sizing');
+  }
+
   function renderFeed(fresh) {
     const feed = $('feed');
     state.growing = 0;
@@ -1063,6 +1097,8 @@ if (typeof document !== 'undefined') {
     const at = focusedRow ? [...feed.querySelectorAll('.card')].indexOf(focusedRow) : -1;
     const old = new Map();
     feed.querySelectorAll('.card').forEach((r) => old.set(r.dataset.id, r));
+    // Rows the person opened or closed, drawn again, and the height they had.
+    const heights = new Map();
     const rows = (threads) =>
       threads.map((t) => {
         const sig = rowSig(t);
@@ -1070,6 +1106,11 @@ if (typeof document !== 'undefined') {
         if (was && was.sig === sig) return was;
         const r = row(t);
         r.sig = sig;
+        if (was && state.resize.has(t.id)) {
+          heights.set(r, was.getBoundingClientRect().height);
+          // Done once it shows what was asked; kept while it waits for its conversation.
+          if (rowState(t, state.open.has(t.id), state.convos.has(t.id), false) !== 'busy') state.resize.delete(t.id);
+        }
         if (fresh && fresh.has(t.id)) r.classList.add('fresh');
         return r;
       });
@@ -1103,6 +1144,7 @@ if (typeof document !== 'undefined') {
       return s;
     });
     place(feed, sections);
+    heights.forEach((from, r) => resize(r, from));
     // The row that had focus, if it was drawn again; else the row that took its place, or the one
     // before it, or the feed: focus never falls to the page body.
     if (focusedRow && !focusedRow.isConnected) {
