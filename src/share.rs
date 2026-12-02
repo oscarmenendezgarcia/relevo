@@ -159,11 +159,11 @@ fn internal(e: rusqlite::Error) -> Refusal {
 
 // ---------- what the page shows ----------
 
-/// A person as the page names them.
+/// A person as the page names them: by handle, as the notes' mentions do. Their name is not
+/// read: it is what an admin typed when inviting them, and may say little.
 #[derive(Clone)]
 struct Person {
     handle: String,
-    name: String,
     bot: bool,
     /// The server's own person (the release notes).
     system: bool,
@@ -187,7 +187,7 @@ struct Shown {
 /// The columns `person` reads, of `people pe`.
 fn person_columns() -> String {
     format!(
-        "pe.handle, pe.name, EXISTS (SELECT 1 FROM bots b WHERE b.person_id = pe.id),
+        "pe.handle, EXISTS (SELECT 1 FROM bots b WHERE b.person_id = pe.id),
          pe.id IS {SYSTEM_PERSON_SQL}"
     )
 }
@@ -195,10 +195,20 @@ fn person_columns() -> String {
 fn person(r: &rusqlite::Row, from: usize) -> rusqlite::Result<Person> {
     Ok(Person {
         handle: r.get(from)?,
-        name: r.get(from + 1)?,
-        bot: r.get(from + 2)?,
-        system: r.get(from + 3)?,
+        bot: r.get(from + 1)?,
+        system: r.get(from + 2)?,
     })
+}
+
+impl Person {
+    /// "@pedro"; the server's own person, author of the release notes, is "Relevo".
+    fn shown(&self) -> String {
+        if self.system {
+            "Relevo".into()
+        } else {
+            format!("@{}", self.handle)
+        }
+    }
 }
 
 fn read(conn: &Connection, app: &App, thread: &str) -> rusqlite::Result<Shown> {
@@ -353,7 +363,7 @@ fn thread_page(t: &Shown, now: i64) -> Response {
             format!(
                 "<span class=\"av c{}\" aria-hidden=\"true\">{}</span>",
                 colour(&n.author.handle),
-                escape(&initial(&n.author.name))
+                escape(&initial(&n.author.handle))
             )
         };
         let bot = if n.author.bot {
@@ -381,7 +391,7 @@ fn thread_page(t: &Shown, now: i64) -> Response {
              <div class=\"msg-body\">\n<div class=\"who\"><b title=\"{name}\">{name}</b>{bot}\
              <span title=\"via {via}\">via {via}</span><time datetime=\"{iso}\" title=\"{full}\">{when}</time></div>\n\
              {body}\n</div>\n</div>\n",
-            name = escape(&n.author.name),
+            name = escape(&n.author.shown()),
             via = escape(&n.via),
             iso = crate::db::rfc3339(n.created_at),
             full = escape(&full_time(n.created_at, offset)),
@@ -412,18 +422,18 @@ fn thread_page(t: &Shown, now: i64) -> Response {
     )
 }
 
-/// Who takes part, in words, short enough for a phone: up to three, "Oscar Menéndez, Pedro Gil
-/// and a bot" (bots counted, not named); past that, the first two people "and 4 more", with the
-/// whole line for a tooltip. The release notes' author (the server itself) is not named:
+/// Who takes part, in words, short enough for a phone: up to three, "@oscar, @pedro and a bot"
+/// (bots counted, not named: those that wrote are named on their notes); past that, the first two
+/// people "and 4 more", with the whole line for a tooltip. The release notes' author (the server itself) is not named:
 /// the mark beside it says Relevo already.
 fn people_line(people: &[Person]) -> (String, Option<String>) {
     let people: Vec<&Person> = people.iter().filter(|p| !p.system).collect();
-    let humans: Vec<&str> = people
+    let humans: Vec<String> = people
         .iter()
         .filter(|p| !p.bot)
-        .map(|p| p.name.as_str())
+        .map(|p| p.shown())
         .collect();
-    let mut parts: Vec<String> = humans.iter().map(|s| s.to_string()).collect();
+    let mut parts: Vec<String> = humans.clone();
     match people.len() - humans.len() {
         0 => {}
         1 => parts.push("a bot".into()),
@@ -435,7 +445,7 @@ fn people_line(people: &[Person]) -> (String, Option<String>) {
         None => String::new(),
     };
     if parts.len() > 3 {
-        let mut short: Vec<String> = humans[..2].iter().map(|s| s.to_string()).collect();
+        let mut short: Vec<String> = humans[..2].to_vec();
         short.push(format!("{} more", people.len() - 2));
         return (and(&short), Some(and(&parts)));
     }
@@ -450,25 +460,13 @@ fn colour(handle: &str) -> u32 {
         % 8
 }
 
-/// The first letter of a name, in capitals, with what joins it (accents, an emoji's skin tone
-/// or the rest of a sequence joined by U+200D), as `relevo web` takes its first grapheme.
-fn initial(name: &str) -> String {
-    let joins = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{200d}');
-    let mut chars = name.trim().chars();
-    let Some(first) = chars.next() else {
-        return "?".into();
-    };
-    let mut out: String = first.to_uppercase().collect();
-    let mut joined = false;
-    for c in chars {
-        if joins(c) || joined {
-            joined = c == '\u{200d}';
-            out.push(c);
-        } else {
-            break;
-        }
-    }
-    out
+/// An avatar's letter: the handle's first, in capitals (a handle is ASCII, and never empty).
+fn initial(handle: &str) -> String {
+    handle
+        .chars()
+        .next()
+        .map_or('?', |c| c.to_ascii_uppercase())
+        .into()
 }
 
 const MONTHS: [&str; 12] = [
@@ -930,10 +928,9 @@ mod tests {
         assert_eq!(zone(-(3 * 3600 + 1800)), "UTC-3:30");
     }
 
-    fn person(name: &str, bot: bool) -> Person {
+    fn person(handle: &str, bot: bool) -> Person {
         Person {
-            handle: name.to_lowercase(),
-            name: name.into(),
+            handle: handle.into(),
             bot,
             system: false,
         }
@@ -944,37 +941,47 @@ mod tests {
         let line = |people: &[Person]| people_line(people);
         assert_eq!(
             line(&[
-                person("Oscar", false),
-                person("Pedro", false),
-                person("Digest", true),
+                person("oscar", false),
+                person("pedro", false),
+                person("digest", true),
             ]),
-            ("Oscar, Pedro and a bot".into(), None)
+            ("@oscar, @pedro and a bot".into(), None)
         );
-        assert_eq!(line(&[person("Oscar", false)]), ("Oscar".into(), None));
+        assert_eq!(line(&[person("oscar", false)]), ("@oscar".into(), None));
         assert_eq!(
-            line(&[person("A", true), person("B", true)]),
+            line(&[person("aa", true), person("bb", true)]),
             ("2 bots".into(), None)
         );
         assert_eq!(
-            line(&[person("A", false), person("B", false), person("C", false)]),
-            ("A, B and C".into(), None)
+            line(&[
+                person("aa", false),
+                person("bb", false),
+                person("cc", false)
+            ]),
+            ("@aa, @bb and @cc".into(), None)
         );
         // Past three, two people and how many more, everyone in the tooltip.
-        let many: Vec<Person> = ["A", "B", "C"]
+        let many: Vec<Person> = ["aa", "bb", "cc"]
             .map(|n| person(n, false))
             .into_iter()
-            .chain([person("Bot", true)])
+            .chain([person("bot", true)])
             .collect();
         assert_eq!(
             line(&many),
-            ("A, B and 2 more".into(), Some("A, B, C and a bot".into()))
+            (
+                "@aa, @bb and 2 more".into(),
+                Some("@aa, @bb, @cc and a bot".into())
+            )
         );
-        let bots: Vec<Person> = ["A", "B", "C", "D"].map(|n| person(n, true)).into();
+        let bots: Vec<Person> = ["aa", "bb", "cc", "dd"].map(|n| person(n, true)).into();
         assert_eq!(line(&bots), ("4 bots".into(), None));
-        // The server itself, the release notes' author, is not named.
-        let mut relevo = person("Relevo", false);
+        // The server itself, the release notes' author, is not named here; on its notes it is
+        // "Relevo", not "@relevo".
+        let mut relevo = person("relevo", false);
         relevo.system = true;
-        assert_eq!(line(&[relevo]), (String::new(), None));
+        assert_eq!(line(std::slice::from_ref(&relevo)), (String::new(), None));
+        assert_eq!(relevo.shown(), "Relevo");
+        assert_eq!(person("pedro", true).shown(), "@pedro");
     }
 
     #[test]
@@ -1010,10 +1017,9 @@ mod tests {
 
     #[test]
     fn avatars_as_relevo_web_draws_them() {
-        assert_eq!(initial("  óscar"), "Ó");
-        assert_eq!(initial("e\u{301}va"), "E\u{301}");
-        assert_eq!(initial("👩\u{200d}💻 Ana"), "👩\u{200d}💻");
-        assert_eq!(initial("👍🏽 x"), "👍🏽");
+        // The handle's letter, as the note is signed.
+        assert_eq!(initial("pedro"), "P");
+        assert_eq!(initial("9lives"), "9");
         assert_eq!(initial(""), "?");
         // h = h * 31 + c over the handle, as app.js's `colour`.
         assert_eq!(colour("ana"), (((97 * 31 + 110) * 31 + 97) % 8) as u32);

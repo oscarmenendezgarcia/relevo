@@ -190,6 +190,8 @@ async fn the_page_shows_the_thread_escaped_with_strict_headers() {
 
     // The thread: its title (for the tab and screen readers), who takes part, every note with
     // its author, `via` and time, and one line that says it is read-only and when it was made.
+    // People by handle, as the mentions in the text name them, with the avatar's letter of it;
+    // their names (what an admin typed: ANA, BOB…) are not shown.
     assert!(
         body.contains("<title>@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt; · Relevo</title>")
     );
@@ -197,10 +199,16 @@ async fn the_page_shows_the_thread_escaped_with_strict_headers() {
         body.contains("<h1 class=\"sr\">@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt;</h1>")
     );
     assert!(
-        body.contains("<span class=\"people\">ANA, BOB and a bot</span>"),
+        body.contains("<span class=\"people\">@ana, @bob and a bot</span>"),
         "{body}"
     );
-    assert!(body.contains("<b title=\"CARL\">CARL</b><span class=\"bot\">bot</span>"));
+    assert!(body.contains("<b title=\"@carl\">@carl</b><span class=\"bot\">bot</span>"));
+    assert!(body.contains("<b title=\"@ana\">@ana</b><span title=\"via laptop\">"));
+    assert!(body.contains("<span class=\"av c"));
+    assert!(body.contains("aria-hidden=\"true\">A</span>"));
+    for name in ["ANA", "BOB", "CARL"] {
+        assert!(!body.contains(name), "{name} in {body}");
+    }
     assert!(body.contains("datetime=\"2026-11-08T10:41:00Z\""));
     // Each time's full date in a tooltip, the hour-only ones too.
     assert_eq!(
@@ -253,7 +261,7 @@ async fn the_page_shows_nothing_else_and_changes_nothing() {
     let before = t.state();
     let page = t.open(&link).await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(!page.body.contains("Salary") && !page.body.contains("DAVE"));
+    assert!(!page.body.contains("Salary") && !page.body.contains("dave"));
     // Opening it delivers, claims and handles nothing, and writes nothing in the thread.
     assert_eq!(t.state(), before);
 
@@ -262,9 +270,9 @@ async fn the_page_shows_nothing_else_and_changes_nothing() {
     assert_eq!(page.status, StatusCode::OK);
     assert!(
         page.body
-            .contains("<span class=\"people\">ANA and BOB</span>")
+            .contains("<span class=\"people\">@ana and @bob</span>")
     );
-    assert!(!page.body.contains("CARL") && !page.body.contains("DAVE"));
+    assert!(!page.body.contains("carl") && !page.body.contains("dave"));
 }
 
 #[tokio::test]
@@ -283,13 +291,14 @@ async fn past_three_people_two_and_how_many_more_with_the_rest_in_a_tooltip() {
     let page = t.open(sent["link"].as_str().unwrap()).await;
     assert!(
         page.body.contains(
-            "<span class=\"people\" title=\"ANA, BOB, DAVE, Eve &quot;&lt;i&gt;&quot; and a bot\">\
-             ANA, BOB and 3 more</span>"
+            "<span class=\"people\" title=\"@ana, @bob, @dave, @eve and a bot\">\
+             @ana, @bob and 3 more</span>"
         ),
         "{}",
         page.body
     );
-    assert!(!page.body.contains("<i>"));
+    // Not their names, whatever an admin typed.
+    assert!(!page.body.contains("Eve") && !page.body.contains("<i>"));
 }
 
 #[tokio::test]
@@ -333,7 +342,7 @@ async fn every_link_that_does_not_work_gets_the_same_page() {
     let body = &pages[0].body;
     assert!(body.contains("<h1>This link no longer works</h1>"));
     assert!(body.contains("Ask whoever sent it for a new one."));
-    assert!(!body.contains("Roadmap") && !body.contains("ANA") && !body.contains("Read-only"));
+    assert!(!body.contains("Roadmap") && !body.contains("@ana") && !body.contains("Read-only"));
 }
 
 #[tokio::test]
@@ -502,6 +511,9 @@ async fn the_first_note_is_whole_and_release_notes_carry_the_mark() {
     );
     assert!(page.body.contains("<ul><li>Notes of 0.5.0.</li></ul>"));
     assert!(!page.body.contains("<span class=\"bot\">"));
+    // The server signs as Relevo, not by its handle.
+    assert!(page.body.contains("<b title=\"Relevo\">Relevo</b>"));
+    assert!(!page.body.contains("@relevo"));
     // The server, who wrote it, is not named beside the mark.
     assert!(!page.body.contains("class=\"people\""));
 }
