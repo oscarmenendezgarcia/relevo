@@ -14,10 +14,12 @@
   color-scheme: dark light;
   --bg: #0b0c0f; --text: #e7e9ee; --body: #b9bec8; --faint: #7f8896; --line: #1c1f26;
   --soft: #14161b; --need: #f5c451; --mention: #a9bcff; --focus: #7c9cff;
-  --bot: #9794ff;
+  --bot: #9794ff; --raise: #262a33; --hover: #101215;
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ghost-mix: 25%;
-  --pill: #f5c451; --pill-text: #1a1405; --pill-dot: rgba(26, 20, 5, .7);
+  /* The pill is tinted, not filled: the amber at 14% on the page (25% in light), opaque so the
+     contrast test can read it, with amber text and dot */
+  --pill: #2c2618; --pill-text: #f5c451; --pill-dot: #f5c451;
   --thread-line: color-mix(in srgb, var(--faint) 35%, transparent);
   --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
@@ -26,8 +28,8 @@
   :root {
     --bg: #ffffff; --text: #15161a; --body: #4a5160; --faint: #616a78; --line: #eceef2;
     --soft: #f5f6f8; --need: #9e6400; --mention: #3b55d9; --focus: #4f6bed;
-    --bot: #5b4fd8;
-    --pill: #fde4a1; --pill-text: #5c3a00; --pill-dot: #b07200;
+    --bot: #5b4fd8; --raise: #ffffff; --hover: #f9f9fa;
+    --pill: #fcf0d4; --pill-text: #7a4a00; --pill-dot: #b07200;
     --ghost-mix: 55%;
   }
 }
@@ -44,34 +46,38 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .page { max-width: 720px; margin: 0 auto; padding: 28px 20px 64px; }
 
 /* Header */
-header { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; }
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
 .mark { width: 24px; height: 24px; display: block; }
 h1 { font-size: 1em; font-weight: 700; margin: 0; }
 .seg { margin-left: auto; display: flex; gap: 2px; background: var(--soft); padding: 3px; border-radius: 9px; }
-.seg button { font-size: 13.5px; color: var(--faint); padding: 5px 12px; border-radius: 7px; }
+.seg button { font-size: 13.5px; font-weight: 500; color: var(--faint); padding: 5px 12px; border-radius: 7px; }
 .seg .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--need); margin-left: 6px; vertical-align: middle; position: relative; top: -1px; }
 .seg .dot[hidden] { display: none; }
-.seg button[aria-selected="true"] { background: var(--bg); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+.seg button[aria-selected="true"] { background: var(--raise); color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
 /* The line of a failed refresh. Its space is always reserved, so nothing below it moves when a
    refresh fails and works again; it is the body text's colour, not the amber of the pill: it
    asks for nothing. */
-.banner { margin: -12px 0 22px; min-height: 1.5em; font-size: 13px; color: var(--text); }
+.banner { margin: 0 0 8px; min-height: 1.5em; font-size: 13px; color: var(--text); }
 
 /* For you's filters: text, with counts */
-.filters { display: flex; gap: 4px; flex-wrap: wrap; margin: -12px 0 22px; font-size: 13px; }
+.filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 20px; font-size: 13px; }
 .filters button { color: var(--faint); padding: 4px 10px; border-radius: 7px; }
 .filters button[aria-pressed="true"] { background: var(--soft); color: var(--text); }
 .filters b { font-weight: 500; color: var(--faint); margin-left: 4px; font-variant-numeric: tabular-nums; }
 .filters .sep { width: 1px; background: var(--line); margin: 4px 6px; }
+/* On a phone the teams go to a line of their own: no separator left alone at the end of one */
+@media (max-width: 480px) { .filters .sep { flex-basis: 100%; height: 0; margin: 0; } }
 
 /* Groups */
-h2 { font-size: 12.5px; font-weight: 600; color: var(--faint); margin: 0 0 6px; }
+h2 { font-size: 14px; font-weight: 700; color: var(--text); margin: 0 0 4px; }
 h2 .n { color: var(--need); font-variant-numeric: tabular-nums; margin-left: 4px; }
 section + section { margin-top: 32px; }
 
-/* A thread card */
-.card { padding: 14px 0; border-top: 1px solid var(--line); cursor: pointer; }
-.list > .card:first-child { border-top: 0; }
+/* A thread: rows split by a line. It reaches 10px past the column on each side, so the hover
+   surface has room around the text; the line stays in the column's width, a border so that
+   high contrast keeps it */
+.card { position: relative; margin: 0 -10px; padding: 14px 10px; border-radius: 6px; cursor: pointer; }
+.card + .card::before { content: ""; position: absolute; top: 0; left: 10px; right: 10px; border-top: 1px solid var(--line); }
 
 /* A single message within a card */
 .msg { display: grid; grid-template-columns: 28px 1fr; gap: 12px; }
@@ -81,7 +87,7 @@ section + section { margin-top: 32px; }
 .av-col { display: flex; flex-direction: column; align-items: center; }
 .av {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 12px; font-weight: 700; color: #0b0c0f; flex-shrink: 0; background: var(--c);
+  font-size: 12px; font-weight: 600; color: #0b0c0f; flex-shrink: 0; background: var(--c);
 }
 /* The server's own person (the release notes): the Relevo mark, as it is */
 .av.system { background: none; }
@@ -201,16 +207,25 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
 .card.open .convo.opening { animation: open 150ms ease-out; }
 @keyframes open { from { opacity: 0; transform: translateY(4px); } }
 .card.fresh { animation: tint 1s ease-out; }
-@keyframes tint {
-  from { background: var(--soft); box-shadow: -12px 0 0 var(--soft), 12px 0 0 var(--soft); }
-}
+@keyframes tint { from { background: var(--soft); } }
 @media (prefers-reduced-motion: reduce) {
   .card.open .convo.opening { animation: none; }
   .card.fresh { animation: none; }
   /* Gentler, not none: the seat, your name and the pill just fade in */
   .turn.grow .ghost, .turn.grow .msg-body { animation: fade 150ms ease-out both; }
 }
-@media (hover: hover) {
+/* A mouse only: a tap on a touch screen would leave a hover behind. Tabs and filters change at once
+   (often by keyboard, many times a day). A row's surface, and the lines beside it, come at once
+   (a click redraws the row under the mouse: a fade in would blink) and fade out: a colour change,
+   nothing that moves, so reduced motion keeps it */
+@media (hover: hover) and (pointer: fine) {
   .seg button:hover, .filters button:hover, .more:hover, .foot:hover { color: var(--text); }
-  .card:hover .msg:first-child .who b { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  /* A faint surface under the row, never a card: no border, no shadow, the lines beside it gone */
+  .card { transition: background-color 120ms ease; }
+  .card::before { transition: opacity 120ms ease; }
+  .card:hover { background: var(--hover); }
+  .card:hover::before, .card:hover + .card::before { opacity: 0; }
+  .card:hover, .card:hover::before, .card:hover + .card::before { transition: none; }
 }
+/* High contrast paints the surface away: keep the lines, or the hover would only take them */
+@media (forced-colors: active) { .card:hover::before, .card:hover + .card::before { opacity: 1; } }

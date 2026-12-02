@@ -535,7 +535,8 @@ mod tests {
     }
 
     /// All text is readable: at least 4.5:1 (WCAG AA) on every background it sits on, in the dark
-    /// theme and in the light one, the amber pill included.
+    /// theme and in the light one, the amber pill, the chosen tab and a row under the mouse
+    /// included.
     #[test]
     fn all_text_has_enough_contrast_in_both_themes() {
         fn colours(name: &str) -> Vec<[f64; 3]> {
@@ -562,7 +563,13 @@ mod tests {
         for (text, background) in [
             ("--text", "--bg"),
             ("--text", "--soft"),
+            ("--text", "--raise"),
+            ("--text", "--hover"),
             ("--body", "--bg"),
+            ("--body", "--hover"),
+            ("--faint", "--hover"),
+            ("--mention", "--hover"),
+            ("--bot", "--hover"),
             ("--faint", "--bg"),
             ("--faint", "--soft"),
             ("--need", "--bg"),
@@ -588,7 +595,8 @@ mod tests {
             }
         }
         // The initial in your seat's ring: each avatar colour mixed in sRGB with the text colour,
-        // by --ghost-mix (one per theme), on the page and on the soft tint of a fresh row.
+        // by --ghost-mix (one per theme), on the page, on the soft tint of a fresh row and under
+        // the mouse.
         let avatars = colours("--c");
         assert_eq!(avatars.len(), 8, "the eight avatar colours");
         let mixes: Vec<f64> = STYLE
@@ -599,12 +607,21 @@ mod tests {
             })
             .collect();
         assert_eq!(mixes.len(), 2, "--ghost-mix, dark and light");
-        let (text, bg, soft) = (colours("--text"), colours("--bg"), colours("--soft"));
+        let (text, bg, soft, hover) = (
+            colours("--text"),
+            colours("--bg"),
+            colours("--soft"),
+            colours("--hover"),
+        );
         for theme in 0..2 {
             for (i, c) in avatars.iter().enumerate() {
                 let m = mixes[theme];
                 let ink = [0, 1, 2].map(|k| c[k] * (1.0 - m) + text[theme][k] * m);
-                for (name, under) in [("--bg", bg[theme]), ("--soft", soft[theme])] {
+                for (name, under) in [
+                    ("--bg", bg[theme]),
+                    ("--soft", soft[theme]),
+                    ("--hover", hover[theme]),
+                ] {
                     let (a, b) = (luminance(ink), luminance(under));
                     let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
                     assert!(
