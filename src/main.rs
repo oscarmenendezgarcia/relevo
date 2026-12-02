@@ -1298,7 +1298,7 @@ mod tests {
     /// One test, because it changes the process environment.
     #[test]
     fn defaults_and_environment() {
-        const VARS: [&str; 8] = [
+        const VARS: [&str; 9] = [
             "RELEVO_DB",
             "RELEVO_ADDR",
             "RELEVO_TEAM_QUESTIONS_PER_DAY",
@@ -1307,6 +1307,7 @@ mod tests {
             "RELEVO_TLS_CERT",
             "RELEVO_TLS_KEY",
             "RELEVO_DIST",
+            "RELEVO_LINKS",
         ];
         // SAFETY: no other test in this binary reads or writes the environment.
         unsafe { VARS.iter().for_each(|v| std::env::remove_var(v)) };
@@ -1315,6 +1316,33 @@ mod tests {
         assert_eq!(cli.db, None);
         assert_eq!(serve_args(&cli), ("127.0.0.1:7878".parse().unwrap(), 5));
         assert_eq!(tls_args(&cli), (false, vec![]));
+        // Thread links: on unless told otherwise, by the flag or the environment.
+        let links = |args: &[&str]| -> Option<bool> {
+            match Cli::try_parse_from([&["relevo", "serve"], args].concat())
+                .ok()?
+                .command
+            {
+                Command::Serve { links, .. } => Some(links),
+                _ => panic!("not serve"),
+            }
+        };
+        assert_eq!(links(&[]), Some(true));
+        assert_eq!(links(&["--links", "false"]), Some(false));
+        assert_eq!(links(&["--links", "true"]), Some(true));
+        assert_eq!(links(&["--links", "maybe"]), None);
+        assert_eq!(links(&["--links"]), None);
+        for (value, on) in [
+            ("false", false),
+            ("0", false),
+            ("off", false),
+            ("true", true),
+        ] {
+            unsafe { std::env::set_var("RELEVO_LINKS", value) };
+            assert_eq!(links(&[]), Some(on), "RELEVO_LINKS={value}");
+        }
+        unsafe { std::env::set_var("RELEVO_LINKS", "maybe") };
+        assert_eq!(links(&[]), None);
+        unsafe { std::env::remove_var("RELEVO_LINKS") };
 
         // TLS: names only with --tls, a certificate of yours only with its key, not both.
         let parse = |args: &[&str]| {

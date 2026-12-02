@@ -633,7 +633,7 @@ pub async fn thread(
 ) -> Result<Json<ThreadOut>, ApiError> {
     let Path(id) = id.map_err(|_| ApiError::not_found("no such thread"))?;
     let conn = app.db();
-    let Some((out, true)) = full(&conn, &app, &reader, &id)? else {
+    let Some((out, _)) = full(&conn, &app, &reader, &id, false)? else {
         return Err(ApiError::not_found("no such thread"));
     };
     tracing::info!(person = %reader.handle, thread = %out.id, "timeline thread");
@@ -641,13 +641,28 @@ pub async fn thread(
 }
 
 /// Thread `id` as `reader` reads it, every note in full, and whether they take part in it;
-/// `None` when there is no such thread. Reads only.
+/// `None` when there is no such thread, or, unless `anyone`, when they take no part in it
+/// (found before anything is decrypted). Reads only.
 pub(crate) fn full(
     conn: &Connection,
     app: &App,
     reader: &Reader,
     id: &str,
+    anyone: bool,
 ) -> Result<Option<(ThreadOut, bool)>, ApiError> {
+    let participant: Option<bool> = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM participants WHERE thread_id = ?1 AND person_id = ?2)
+             FROM threads WHERE id = ?1",
+            params![id, reader.person_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match participant {
+        Some(true) => {}
+        Some(false) if anyone => {}
+        _ => return Ok(None),
+    }
     let Some((row, participant)) = conn
         .query_row(ANY_ROW_SQL, params![reader.person_id, id], |r| {
             Ok((row(r, app.key())?, r.get::<_, bool>(12)?))

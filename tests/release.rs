@@ -612,3 +612,24 @@ fn a_team_that_had_the_name_counts_as_taken() {
     assert_eq!(threads, 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The release notes' thread has its link from the start, as any thread (docs/protocol.md,
+/// "Links").
+#[tokio::test]
+async fn the_release_notes_thread_has_its_link() {
+    let s = server(&["ana", "bob"], Some("0.4.4"));
+    s.app.links_on("https://relevo.test");
+    let Outcome::Posted(thread) = s.announce("0.5.0", true) else {
+        panic!("not posted")
+    };
+    let link = s.get("ana", &format!("/api/threads/{thread}")).await["link"].clone();
+    assert!(
+        link.as_str().unwrap().starts_with("https://relevo.test/s/"),
+        "{link}"
+    );
+    let (status, v) = s
+        .call("bob", "POST", "/api/link", Some(json!({ "link": link })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["id"], thread.as_str());
+}

@@ -131,7 +131,7 @@ pub async fn read(
     };
     let thread = thread.ok_or_else(unknown)?;
     let (out, participant) =
-        crate::timeline::full(&conn, &app, &reader, &thread)?.ok_or_else(unknown)?;
+        crate::timeline::full(&conn, &app, &reader, &thread, true)?.ok_or_else(unknown)?;
     tracing::info!(person = %reader.handle, %thread, participant, "link read");
     let mut out = serde_json::to_value(out).map_err(|_| ApiError::internal())?;
     out["participant"] = participant.into();
@@ -145,10 +145,10 @@ pub async fn renew(
     reader: Reader,
     id: Result<Path<String>, PathRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let Path(id) = id.map_err(|_| ApiError::not_found("no such thread"))?;
     let Some(base) = app.links() else {
         return Err(ApiError::links_off());
     };
+    let Path(id) = id.map_err(|_| ApiError::not_found("no such thread"))?;
     let conn = app.db();
     let (hash, sealed, secret) = new(app.key(), &id);
     let changed = conn.execute(

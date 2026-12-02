@@ -164,7 +164,7 @@ async fn every_participant_sees_the_threads_link_in_send_thread_and_the_timeline
     assert_eq!(v["threads"][0]["id"], id);
     assert!(v["threads"][0].get("link").is_none());
 
-    // Each thread has its own, the release notes' and the global board's too.
+    // Each thread has its own, the global board's too (the release notes': tests/release.rs).
     let board = t.send("carl", json!({ "text": "Lunch on Friday." })).await;
     assert!(board["link"].as_str().unwrap().starts_with(BASE));
     assert_ne!(board["link"], link);
@@ -218,6 +218,15 @@ async fn a_link_reads_the_thread_and_changes_nothing() {
     assert_eq!((&v["named"], &v["pending"]), (&json!(false), &json!(false)));
     assert_eq!(v["handled_by_you"], false);
     assert!(v.get("link").is_none(), "{v}");
+    // The session headers are not read: a malformed one is no error.
+    let req = Request::post("/api/link")
+        .header("authorization", format!("Bearer {}", t.tokens["carl"]))
+        .header("relevo-session", "no")
+        .header("relevo-context", "Not A Context!")
+        .body(Body::from(json!({ "link": link }).to_string()))
+        .unwrap();
+    let res = api::router(t.app.clone()).oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
     // The secret alone works too.
     let secret = link.rsplit_once("/s/").unwrap().1;
     let (status, _) = t.read("carl", secret).await;
@@ -279,6 +288,15 @@ async fn a_participant_replaces_the_link_and_the_old_one_stops_working_at_once()
     assert_eq!(status, StatusCode::OK, "{v}");
     // Nothing is written in the thread.
     assert_eq!(v["notes"].as_array().unwrap().len(), 1);
+    // A replay of the send that opened it, with its key, carries the link as it is now.
+    let opened = json!({ "text": "@bob Lunch?", "key": "k-lunch" });
+    let first = t.send("ana", opened.clone()).await;
+    let lunch = first["thread"].as_str().unwrap();
+    let (_, v) = t.renew("ana", lunch).await;
+    let again = t.send("ana", opened).await;
+    assert_eq!(again["thread"], lunch);
+    assert_eq!(again["link"], v["link"]);
+    assert_ne!(again["link"], first["link"]);
     // No body needed.
     let (status, v) = t
         .call(
