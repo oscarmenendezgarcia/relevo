@@ -141,16 +141,19 @@ async fn thread(t: &Team) -> (String, String) {
         json!({ "thread": id, "text": "@ana weekly digest: [x](javascript:alert(3)) \"quoted\" 'single'" }),
     )
     .await;
-    // With links off, the link it has all the same.
+    let link = link_of(t, &id);
+    (id, link)
+}
+
+/// The link of thread `id`, read from the database: with links off too.
+fn link_of(t: &Team, id: &str) -> String {
     let conn = t.app.db();
     let sealed: Vec<u8> = conn
-        .query_row("SELECT link_enc FROM threads WHERE id = ?1", [&id], |r| {
+        .query_row("SELECT link_enc FROM threads WHERE id = ?1", [id], |r| {
             r.get(0)
         })
         .unwrap();
-    let link = relevo::link::url(BASE, t.app.key(), &id, &sealed).unwrap();
-    drop(conn);
-    (id, link)
+    relevo::link::url(BASE, t.app.key(), id, &sealed).unwrap()
 }
 
 #[tokio::test]
@@ -425,4 +428,57 @@ async fn a_secret_is_never_logged() {
     assert!(logs.contains("thread page"), "{logs}");
     assert!(!logs.contains(&secret) && !logs.contains(made_up), "{logs}");
     assert!(!logs.contains("Roadmap"), "{logs}");
+}
+
+#[tokio::test]
+async fn the_first_note_does_not_repeat_the_title_and_release_notes_carry_the_mark() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let page = t.open(&link).await;
+    // The title is the first note's first line: shown once, as the heading (and in <title>).
+    assert_eq!(page.body.matches("Roadmap &lt;script&gt;").count(), 2);
+    assert!(
+        page.body
+            .contains("<div class=\"text md\"><p>Three candidates:</p>")
+    );
+
+    let id = {
+        let conn = t.app.db();
+        conn.execute("DELETE FROM meta WHERE key = 'announced'", [])
+            .unwrap();
+        let changelog = "# Changelog\n\n## 0.5.0 (13-nov-2026)\n\n- Notes of 0.5.0.\n";
+        let posted =
+            relevo::release::announce(&conn, t.app.key(), "0.5.0", changelog, true, T0).unwrap();
+        let relevo::release::Outcome::Posted(id) = posted else {
+            panic!("{posted:?}");
+        };
+        id
+    };
+    let page = t.open(&link_of(&t, &id)).await;
+    assert_eq!(page.status, StatusCode::OK);
+    assert!(page.body.contains("<h1>Relevo 0.5.0</h1>"), "{}", page.body);
+    assert!(
+        page.body
+            .contains("class=\"av system\" aria-hidden=\"true\"")
+    );
+    assert!(page.body.contains("<ul><li>Notes of 0.5.0.</li></ul>"));
+    assert!(!page.body.contains("<span class=\"bot\">"));
+}
+
+#[tokio::test]
+async fn a_trailing_slash_is_the_same_link_and_other_paths_get_the_page_uncounted() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let page = t.open(&format!("{link}/")).await;
+    assert_eq!(page.status, StatusCode::OK);
+    let gone = t.open("/s/AAAAAAAAAAAAAAAAAAAAAA").await;
+    for path in ["/s", "/s/", &format!("{}/x", path(&link)), "/s/a/b/c"] {
+        for _ in 0..6 {
+            let page = t.open(path).await;
+            assert_eq!(page.status, StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(page.body, gone.body, "{path}");
+        }
+    }
+    // None of those 24 counted as a try: the link still opens.
+    assert_eq!(t.open(&link).await.status, StatusCode::OK);
 }

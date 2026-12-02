@@ -36,6 +36,12 @@ const MARK_SMALL: &str = include_str!("../assets/brand/relevo-mark-small.svg");
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/s/{secret}", get(show))
+        // A trailing slash, as chat apps sometimes add, is the same link; any other path under
+        // /s/ is none, and gets the page of a link that does not work, without counting a try.
+        .route("/s/{secret}/", get(show))
+        .route("/s", get(gone))
+        .route("/s/", get(gone))
+        .route("/s/{secret}/{*rest}", get(gone))
         // Beside the page, so that its style names them by a relative address.
         .route("/s/geist.woff2", get(|| async { font(web::FONT) }))
         .route(
@@ -100,11 +106,7 @@ async fn show(
 ) -> Response {
     match find(&app, &peer, secret.ok().map(|Path(s)| s)) {
         Ok(page) => page,
-        Err(Refusal::Gone) => refused(
-            StatusCode::NOT_FOUND,
-            "This link no longer works",
-            "Ask whoever sent it for a new one.",
-        ),
+        Err(Refusal::Gone) => gone().await,
         Err(Refusal::Limited) => refused(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many tries",
@@ -253,11 +255,23 @@ fn shown_text(text: &str) -> &str {
 }
 
 /// The first note without its first line when that line is the thread's title, which the page
-/// shows above it, and more follows; as it is otherwise.
+/// shows above it, and more follows; as it is otherwise, and when that line opens a list or a
+/// fenced block, which would lose its start.
 fn after_title<'a>(text: &'a str, title: &str) -> &'a str {
-    let text = text.trim_start_matches(['\n', '\r']);
-    let (first, rest) = text.split_once('\n').unwrap_or((text, ""));
-    if first.trim().trim_start_matches('#').trim() == title && !rest.trim().is_empty() {
+    let mut start = 0;
+    let Some(first) = text.split_inclusive('\n').find(|l| {
+        start += l.len();
+        !l.trim().is_empty()
+    }) else {
+        return text;
+    };
+    let rest = &text[start..];
+    let line = first.trim_end_matches(['\n', '\r']);
+    if line.trim().trim_start_matches('#').trim() == title
+        && render::fence(line).is_none()
+        && render::item(line).is_none()
+        && !rest.trim().is_empty()
+    {
         rest
     } else {
         text
@@ -285,6 +299,14 @@ fn document(status: StatusCode, title: &str, header_end: &str, main: &str) -> Re
         mark = MARK.replace("role=\"img\" aria-label=\"Relevo\"", "aria-hidden=\"true\""),
     );
     page::html(status, csp, page)
+}
+
+async fn gone() -> Response {
+    refused(
+        StatusCode::NOT_FOUND,
+        "This link no longer works",
+        "Ask whoever sent it for a new one.",
+    )
 }
 
 /// The page of a link that does not work (or of an address refused): no title, no names.
@@ -429,12 +451,25 @@ fn colour(handle: &str) -> u32 {
         % 8
 }
 
-/// The first letter of a name, in capitals.
+/// The first letter of a name, in capitals, with what joins it (accents, an emoji's skin tone
+/// or the rest of a sequence joined by U+200D), as `relevo web` takes its first grapheme.
 fn initial(name: &str) -> String {
-    name.trim()
-        .chars()
-        .next()
-        .map_or("?".into(), |c| c.to_uppercase().collect())
+    let joins = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{fe00}'..='\u{fe0f}' | '\u{1f3fb}'..='\u{1f3ff}' | '\u{200d}');
+    let mut chars = name.trim().chars();
+    let Some(first) = chars.next() else {
+        return "?".into();
+    };
+    let mut out: String = first.to_uppercase().collect();
+    let mut joined = false;
+    for c in chars {
+        if joins(c) || joined {
+            joined = c == '\u{200d}';
+            out.push(c);
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 const MONTHS: [&str; 12] = [
@@ -504,6 +539,8 @@ fn zone(offset: i64) -> String {
 /// lists, inline code, bold, italic and mentions. Everything else is text, escaped; links stay
 /// text.
 pub(crate) mod render {
+    use std::collections::HashMap;
+
     use super::escape;
 
     /// JavaScript's `\s`.
@@ -520,7 +557,7 @@ pub(crate) mod render {
     }
 
     /// `^ {0,3}(`{3,}|~{3,})`: the fence's character and length.
-    fn fence(line: &str) -> Option<(char, usize)> {
+    pub(super) fn fence(line: &str) -> Option<(char, usize)> {
         let rest = line.trim_start_matches(' ');
         if line.len() - rest.len() > 3 {
             return None;
@@ -541,7 +578,7 @@ pub(crate) mod render {
     }
 
     /// `^ {0,3}[-*•] +(\S.*)$`: the item's text.
-    fn item(line: &str) -> Option<&str> {
+    pub(super) fn item(line: &str) -> Option<&str> {
         let rest = line.trim_start_matches(' ');
         if line.len() - rest.len() > 3 {
             return None;
@@ -560,19 +597,15 @@ pub(crate) mod render {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let lines: Vec<&str> = text.split('\n').collect();
         let mut out = String::new();
-        let mut para: Vec<&str> = Vec::new();
-        let end_para = |para: &mut Vec<&str>, out: &mut String| {
-            if !para.is_empty() {
-                out.push_str("<p>");
-                inline(&para.join("\n").chars().collect::<Vec<_>>(), out);
-                out.push_str("</p>");
-                para.clear();
-            }
+        let mut para = Para::default();
+        let mut closers = Closers {
+            lines: &lines,
+            found: HashMap::new(),
         };
         let mut i = 0;
         while i < lines.len() {
             if let Some(mark) = fence(lines[i]) {
-                end_para(&mut para, &mut out);
+                para.end(&mut out);
                 let mut code = Vec::new();
                 i += 1;
                 while i < lines.len() && !closes(lines[i], mark) {
@@ -585,8 +618,9 @@ pub(crate) mod render {
                 i += 1;
                 continue;
             }
-            if item(lines[i]).is_some() && !in_code_span(&para, &lines, i) {
-                end_para(&mut para, &mut out);
+            // Not inside an inline code span the paragraph opened and a later line of it closes.
+            if item(lines[i]).is_some() && !(para.open > 0 && closers.closes(i, para.open)) {
+                para.end(&mut out);
                 let mut items: Vec<Vec<&str>> = Vec::new();
                 while i < lines.len() {
                     if let Some(text) = item(lines[i]) {
@@ -612,46 +646,99 @@ pub(crate) mod render {
                 continue;
             }
             if trim(lines[i]).is_empty() {
-                end_para(&mut para, &mut out);
+                para.end(&mut out);
             } else {
                 para.push(lines[i]);
             }
             i += 1;
         }
-        end_para(&mut para, &mut out);
+        para.end(&mut out);
         out
     }
 
-    /// Whether line `i` sits inside an inline code span: the paragraph so far opened a run of
-    /// backticks that it has not closed, and a later line of the paragraph closes it.
-    fn in_code_span(para: &[&str], lines: &[&str], i: usize) -> bool {
-        let s: Vec<char> = para.join("\n").chars().collect();
-        let mut open = 0;
-        let mut j = 0;
-        while j < s.len() {
-            if s[j] != '`' {
-                j += 1;
-                continue;
+    /// The paragraph so far, and the run of backticks it opened and has not closed (`open`, its
+    /// length; 0 if none), as `inCodeSpan` in app.js finds it. Kept as lines come, not found again
+    /// for each line: a note's time grows with its length, not with its square.
+    #[derive(Default)]
+    struct Para {
+        text: Vec<char>,
+        /// Where scanning goes on from: the text before it is read.
+        at: usize,
+        open: usize,
+    }
+
+    impl Para {
+        fn push(&mut self, line: &str) {
+            if !self.text.is_empty() {
+                self.text.push('\n');
             }
-            let n = run(&s, j, '`');
-            match closing_ticks(&s, j + n, n) {
-                Some(close) => j = close + n,
-                None => {
-                    open = n;
-                    break;
+            let from = self.text.len();
+            self.text.extend(line.chars());
+            if self.open > 0 {
+                // Runs never span lines: the run left open can only close in the new one.
+                match closing_ticks(&self.text, from, self.open) {
+                    Some(close) => (self.at, self.open) = (close + self.open, 0),
+                    None => return,
+                }
+            }
+            while self.at < self.text.len() {
+                if self.text[self.at] != '`' {
+                    self.at += 1;
+                    continue;
+                }
+                let n = run(&self.text, self.at, '`');
+                match closing_ticks(&self.text, self.at + n, n) {
+                    Some(close) => self.at = close + n,
+                    None => {
+                        (self.at, self.open) = (self.text.len(), n);
+                        return;
+                    }
                 }
             }
         }
-        if open == 0 {
-            return false;
+
+        fn end(&mut self, out: &mut String) {
+            if !self.text.is_empty() {
+                out.push_str("<p>");
+                inline(&self.text, out);
+                out.push_str("</p>");
+            }
+            *self = Para::default();
         }
-        let rest: Vec<&str> = lines[i..]
-            .iter()
-            .take_while(|l| !trim(l).is_empty())
-            .copied()
-            .collect();
-        let rest: Vec<char> = rest.join("\n").chars().collect();
-        closing_ticks(&rest, 0, open).is_some()
+    }
+
+    /// Whether a run of exactly `n` backticks closes a span from line `i` on, before a blank
+    /// line. Lines are asked in order, so what a search found holds for the later ones up to it:
+    /// each line is searched at most once for each `n`.
+    struct Closers<'a> {
+        lines: &'a [&'a str],
+        /// For each `n`, the line the last search stopped at, and whether it holds such a run (or
+        /// is blank, or the end).
+        found: HashMap<usize, (usize, bool)>,
+    }
+
+    impl Closers<'_> {
+        fn closes(&mut self, i: usize, n: usize) -> bool {
+            if let Some(&(at, found)) = self.found.get(&n)
+                && (i < at || (found && i == at))
+            {
+                return found;
+            }
+            for j in i..self.lines.len() {
+                let line = self.lines[j];
+                if trim(line).is_empty() {
+                    self.found.insert(n, (j, false));
+                    return false;
+                }
+                let chars: Vec<char> = line.chars().collect();
+                if closing_ticks(&chars, 0, n).is_some() {
+                    self.found.insert(n, (j, true));
+                    return true;
+                }
+            }
+            self.found.insert(n, (self.lines.len(), false));
+            false
+        }
     }
 
     fn run(s: &[char], from: usize, c: char) -> usize {
@@ -889,7 +976,10 @@ mod tests {
     #[test]
     fn the_first_note_leaves_out_the_title_above_it() {
         assert_eq!(after_title("Roadmap\n\nThree", "Roadmap"), "\nThree");
-        assert_eq!(after_title("\n# Roadmap\nThree", "Roadmap"), "Three");
+        assert_eq!(after_title("\n  \n# Roadmap\r\nThree", "Roadmap"), "Three");
+        // A first line that opens a fenced block or a list stays: the note would lose its start.
+        assert_eq!(after_title("```\nx\n```", "```"), "```\nx\n```");
+        assert_eq!(after_title("- one\n- two", "- one"), "- one\n- two");
         // Only a title: the note stays whole; another first line, or a cut title, too.
         assert_eq!(after_title("Roadmap", "Roadmap"), "Roadmap");
         assert_eq!(after_title("Roadmap\n  ", "Roadmap"), "Roadmap\n  ");
@@ -899,6 +989,9 @@ mod tests {
     #[test]
     fn avatars_as_relevo_web_draws_them() {
         assert_eq!(initial("  óscar"), "Ó");
+        assert_eq!(initial("e\u{301}va"), "E\u{301}");
+        assert_eq!(initial("👩\u{200d}💻 Ana"), "👩\u{200d}💻");
+        assert_eq!(initial("👍🏽 x"), "👍🏽");
         assert_eq!(initial(""), "?");
         // h = h * 31 + c over the handle, as app.js's `colour`.
         assert_eq!(colour("ana"), (((97 * 31 + 110) * 31 + 97) % 8) as u32);
@@ -1041,6 +1134,18 @@ mod tests {
             html("- one\n\n  later"),
             "<ul><li>one</li></ul><p>  later</p>"
         );
+    }
+
+    /// A note of 64 KiB that makes every line ask whether it sits in a code span renders in
+    /// a time that grows with its length, not its square (it took seconds).
+    #[test]
+    fn a_long_note_renders_in_linear_time() {
+        let note = format!("`\n{}`", "- a\n".repeat(16 * 1024));
+        let started = std::time::Instant::now();
+        let out = html(&note);
+        assert!(out.starts_with("<p><code>"), "{}", &out[..40]);
+        html(&"`` x\n- a\n".repeat(6 * 1024));
+        assert!(started.elapsed() < std::time::Duration::from_millis(500));
     }
 
     #[test]
