@@ -53,6 +53,9 @@ const SCRIPT: &str = include_str!("web/app.js");
 const STYLE: &str = include_str!("web/app.css");
 const MARK: &str = include_str!("../assets/brand/relevo-mark.svg");
 const FAVICON: &str = include_str!("../assets/brand/relevo-mark-small.svg");
+/// Geist, the page's one font, and its italic (assets/fonts/README.md).
+const FONT: &[u8] = include_bytes!("../assets/fonts/geist.woff2");
+const FONT_ITALIC: &[u8] = include_bytes!("../assets/fonts/geist-italic.woff2");
 
 /// What every answer carries: nothing is kept, nothing runs or loads but this server's own
 /// files, nothing is framed, sniffed, told where it came from, or readable by another origin.
@@ -222,6 +225,11 @@ pub fn router(web: Arc<Web>) -> Router {
             "/favicon.svg",
             get(|| async { asset("image/svg+xml", FAVICON) }),
         )
+        .route("/geist.woff2", get(|| async { asset("font/woff2", FONT) }))
+        .route(
+            "/geist-italic.woff2",
+            get(|| async { asset("font/woff2", FONT_ITALIC) }),
+        )
         .route("/api/timeline", get(timeline))
         .route("/api/timeline/threads/{id}", get(thread))
         .fallback(|| async { refused(StatusCode::NOT_FOUND, "NOT_FOUND", "no such route") })
@@ -232,7 +240,7 @@ pub fn router(web: Arc<Web>) -> Router {
         .with_state(web)
 }
 
-fn asset(content_type: &'static str, body: &'static str) -> Response {
+fn asset(content_type: &'static str, body: impl IntoResponse) -> Response {
     ([(header::CONTENT_TYPE, content_type)], body).into_response()
 }
 
@@ -712,6 +720,26 @@ mod tests {
         assert!(rule(".av.system {").contains("background: none"));
     }
 
+    /// The page is set in Geist, with the system's sans-serif while it loads, and its italic is
+    /// Geist's own, not the roman slanted by the browser (docs/web.md).
+    #[test]
+    fn the_page_is_set_in_geist() {
+        assert!(STYLE.contains("--sans: \"Geist\", system-ui,"));
+        let faces: Vec<&str> = STYLE.split("@font-face {").skip(1).collect();
+        assert_eq!(faces.len(), 2);
+        for (face, file, style) in [
+            (faces[0], "/geist.woff2", "normal"),
+            (faces[1], "/geist-italic.woff2", "italic"),
+        ] {
+            let face = &face[..face.find('}').unwrap()];
+            assert!(face.contains("font-family: \"Geist\";"), "{face}");
+            assert!(face.contains(&format!("url({file})")), "{face}");
+            assert!(face.contains(&format!("font-style: {style};")), "{face}");
+            assert!(face.contains("font-weight: 400 700;"), "{face}");
+            assert!(face.contains("font-display: swap"), "{face}");
+        }
+    }
+
     /// The body of `selector`'s rule of the stylesheet, as in `.banner {`.
     fn rule(selector: &str) -> String {
         let head = STYLE
@@ -757,11 +785,15 @@ mod tests {
                 "http://",
                 "https://",
                 "@import",
-                "url(",
             ] {
                 assert!(!file.contains(bad), "{name} has {bad}");
             }
         }
+        // The only `url(`s are the font and its italic, this server's own files.
+        assert!(!INDEX.contains("url(") && !SCRIPT.contains("url("));
+        assert_eq!(STYLE.matches("url(").count(), 2);
+        assert!(STYLE.contains("src: url(/geist.woff2) format(\"woff2\");"));
+        assert!(STYLE.contains("src: url(/geist-italic.woff2) format(\"woff2\");"));
         // The only scripts are files of this server's.
         assert_eq!(INDEX.matches("<script").count(), 1);
         assert!(INDEX.contains(r#"<script src="/app.js" defer></script>"#));

@@ -160,7 +160,13 @@ async fn a_request_from_another_site_is_refused() {
     }
     // The page and its files hold no data: the browser loads them from the launcher file
     // (`file://`), which it calls `cross-site`, so they are not refused for it.
-    for path in ["/", "/app.js", "/app.css"] {
+    for path in [
+        "/",
+        "/app.js",
+        "/app.css",
+        "/geist.woff2",
+        "/geist-italic.woff2",
+    ] {
         let (status, headers, _) =
             ask(&s.web, "GET", path, &[("sec-fetch-site", "cross-site")]).await;
         assert_eq!(status, StatusCode::OK, "cross-site {path}");
@@ -196,6 +202,8 @@ async fn the_page_and_its_assets_need_no_key_and_carry_the_security_headers() {
         ("/app.css", "text/css"),
         ("/favicon.svg", "image/svg+xml"),
         ("/mark.svg", "image/svg+xml"),
+        ("/geist.woff2", "font/woff2"),
+        ("/geist-italic.woff2", "font/woff2"),
     ] {
         let (status, headers, body) = ask(&s.web, "GET", path, &[]).await;
         assert_eq!(status, StatusCode::OK, "{path}");
@@ -214,6 +222,17 @@ async fn the_page_and_its_assets_need_no_key_and_carry_the_security_headers() {
     assert!(page.contains(r#"role="tablist""#));
     assert!(page.find("Everyone").unwrap() < page.find("For you").unwrap());
     assert!(!page.contains("<aside"));
+    // The fonts are the files of `assets/fonts`, as they are. The page asks for the roman
+    // early; the italic only when a note has some, so it is not preloaded.
+    let (_, _, font) = ask(&s.web, "GET", "/geist.woff2", &[]).await;
+    assert_eq!(font, include_bytes!("../assets/fonts/geist.woff2"));
+    let (_, _, italic) = ask(&s.web, "GET", "/geist-italic.woff2", &[]).await;
+    assert_eq!(italic, include_bytes!("../assets/fonts/geist-italic.woff2"));
+    assert!(page.contains(
+        r#"<link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>"#
+    ));
+    assert_eq!(page.matches("rel=\"preload\"").count(), 1);
+    assert!(!page.contains("geist-italic"));
 }
 
 #[tokio::test]
@@ -339,7 +358,7 @@ async fn host_and_origin_must_be_this_server() {
         "[::1]:47123",
         "",
     ] {
-        for path in ["/", uri] {
+        for path in ["/", "/geist.woff2", "/geist-italic.woff2", uri] {
             let (status, headers, _) = ask(&s.web, "GET", path, &[("host", host), key]).await;
             assert_eq!(status, StatusCode::FORBIDDEN, "{host} {path}");
             assert_security_headers(&headers, "wrong host");
@@ -349,14 +368,17 @@ async fn host_and_origin_must_be_this_server() {
         let (status, _, _) = ask(&s.web, "GET", uri, &[("host", host), key]).await;
         assert_eq!(status, StatusCode::OK, "{host}");
         let origin = format!("http://{host}");
-        let (status, _, _) = ask(
-            &s.web,
-            "GET",
-            uri,
-            &[("host", host), ("origin", &origin), key],
-        )
-        .await;
-        assert_eq!(status, StatusCode::OK, "{origin}");
+        // The browser fetches the font in CORS mode, which may send `Origin`.
+        for path in [uri, "/geist.woff2", "/geist-italic.woff2"] {
+            let (status, _, _) = ask(
+                &s.web,
+                "GET",
+                path,
+                &[("host", host), ("origin", &origin), key],
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK, "{origin} {path}");
+        }
     }
     for origin in [
         "http://evil.example",
@@ -366,8 +388,10 @@ async fn host_and_origin_must_be_this_server() {
         "http://localhost:47123",
         "",
     ] {
-        let (status, _, _) = ask(&s.web, "GET", uri, &[("origin", origin), key]).await;
-        assert_eq!(status, StatusCode::FORBIDDEN, "{origin}");
+        for path in [uri, "/geist.woff2", "/geist-italic.woff2"] {
+            let (status, _, _) = ask(&s.web, "GET", path, &[("origin", origin), key]).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{origin} {path}");
+        }
     }
 }
 
@@ -397,6 +421,12 @@ async fn only_the_two_timeline_routes_are_passed_on_and_only_get() {
         ("GET", "/api/timeline/extra"),
         ("POST", "/"),
         ("GET", "/index.html"),
+        ("HEAD", "/geist.woff2"),
+        ("POST", "/geist.woff2"),
+        ("GET", "/fonts/geist.woff2"),
+        ("HEAD", "/geist-italic.woff2"),
+        ("POST", "/geist-italic.woff2"),
+        ("GET", "/fonts/geist-italic.woff2"),
     ] {
         let (status, headers, body) = ask(&s.web, method, path, &[key]).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{method} {path}");
