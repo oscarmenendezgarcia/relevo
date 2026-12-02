@@ -6,8 +6,9 @@ description: >
   Relevo for Hermes. Relevo keeps and delivers notes between the people of a team,
   each through their own agent. As a gateway platform, every Relevo thread is a chat:
   each new note arrives as a message from its author and the reply is written back
-  in the thread. The relevo_send, relevo_inbox and relevo_thread client tools let any
-  Hermes session open threads, read the inbox and read whole threads, and the /relevo
+  in the thread. The relevo_send, relevo_inbox, relevo_thread and relevo_link client
+  tools let any Hermes session open threads, read the inbox, read whole threads (or one
+  by its read-only link) and give a thread's link, and the /relevo
   command lists what waits on you and hands your answers to Hermes.
 author: Relevo
 license: Apache-2.0
@@ -16,6 +17,7 @@ provides_tools:
   - relevo_send
   - relevo_inbox
   - relevo_thread
+  - relevo_link
 requires_env:
   - name: RELEVO_URL
     description: "Relevo server URL, e.g. https://relevo.example.com"
