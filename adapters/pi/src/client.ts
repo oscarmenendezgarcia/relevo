@@ -96,6 +96,10 @@ export interface Thread {
   delivery?: Delivery[];
   /** In the inbox: the other participants who hold the thread now, with their session and since when (servers before it leave it out). */
   held_by?: (SessionRef & { handle: string; since?: string })[];
+  /** The thread's link, to its participants while links are on (from 0.10.0). */
+  link?: string;
+  /** Read by its link (`POST /api/link`): whether the person takes part in it. */
+  participant?: boolean;
   /** Set by the extension, never by the server: handed over again, its latest note never shown in this process. */
   handed_over?: boolean;
   /**
@@ -250,6 +254,21 @@ export class Client {
 
   thread(id: string, signal?: AbortSignal): Promise<Thread> {
     return this.request("GET", `/api/threads/${encodeURIComponent(id)}`, undefined, signal);
+  }
+
+  /** `GET /api/timeline/threads/:id`: a thread of the person's, read only (nothing delivered), with its `link` when links are on. */
+  timelineThread(id: string, signal?: AbortSignal): Promise<Thread> {
+    return this.request("GET", `/api/timeline/threads/${encodeURIComponent(id)}`, undefined, signal);
+  }
+
+  /** `POST /api/link`: the thread a link is to, read only, with `participant`. The link goes in the body, never in the URL. */
+  readLink(link: string, signal?: AbortSignal): Promise<Thread> {
+    return this.request("POST", "/api/link", { link }, signal);
+  }
+
+  /** `POST /api/threads/:id/link`: a new link for a thread the person takes part in; the old one stops working. */
+  renewLink(id: string, signal?: AbortSignal): Promise<{ link: string }> {
+    return this.request("POST", `/api/threads/${encodeURIComponent(id)}/link`, undefined, signal);
   }
 
   /** Ends this session on the server: it is forgotten and its claims released (`DELETE /api/session`). */

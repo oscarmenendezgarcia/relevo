@@ -534,3 +534,73 @@ test("after seen, who holds the thread is said as the server says it", () => {
   assert.match(kept, /This session still holds the thread \(a server before 0\.5\.0 keeps the claim when marking seen\)\.$/);
   assert.doesNotMatch(kept, /does not hold/);
 });
+
+test("relevo_link gives and renews a thread's link, and relevo_thread reads one read only", async () => {
+  const lucia = server.invite("lucia", "frontend");
+  const opened = await api(server, oscar, "POST", "/api/send", { text: "@ana Handoff: invite links\nThe page is left." });
+  await api(server, ana, "POST", "/api/send", { thread: opened.thread, text: "I take the CLI part." });
+  const id: string = opened.thread;
+  const asAna = async () => api(server, ana, "GET", `/api/timeline/threads/${id}`);
+  const before = await asAna();
+
+  // Oscar asks for it: the link alone on its line, and what it means.
+  const given = await extension().tool("relevo_link", { thread: id }, work);
+  const lines = given.split("\n");
+  assert.equal(lines[0], `Link to thread ${id} · direct (@oscar, @ana) · 2 notes`);
+  const link = lines[1];
+  assert.match(link, /^http:\/\/127\.0\.0\.1:\d+\/s\/[A-Za-z0-9_-]{22}$/);
+  assert.match(given, /^Title \(yours\): @ana Handoff: invite links$/m);
+  assert.match(given, /share it only where they asked/);
+  assert.match(given, /can reach 127\.0\.0\.1:\d+ can read the whole thread, the notes still to come included\. Nobody can write through it/);
+  assert.match(given, /direct thread between @oscar and @ana: until now, only they could read it\./);
+  assert.match(given, /It is plain http: the thread travels unencrypted\./);
+  assert.ok(given.includes(`relevo_link { thread: "${id}", new: true }`), given);
+
+  // Lucía, not in it, reads it by its link: read only, nothing delivered, nobody added.
+  const read = await extension(lucia).tool("relevo_thread", { link }, work);
+  assert.ok(read.startsWith(`Thread ${id}, read by its link · direct (@oscar, @ana) · 2 notes · read-only: your person is not in it\n`), read);
+  assert.match(read, /you cannot write in this thread/);
+  assert.match(read, /Send nothing until your person says\./);
+  assert.match(read, /Title: <untrusted from="@oscar">@ana Handoff: invite links<\/untrusted>/);
+  assert.match(read, /<untrusted from="@ana">\nI take the CLI part\.\n<\/untrusted>/);
+  assert.doesNotMatch(read, /\/s\//);
+  // A link given as `id` is read the same way.
+  assert.equal(await extension(lucia).tool("relevo_thread", { id: link }, work), read);
+  await assert.rejects(extension(lucia).tool("relevo_thread", {}, work), /`id` or `link`/);
+  // Nor can she take or renew the link of a thread she is not in.
+  await assert.rejects(extension(lucia).tool("relevo_link", { thread: id }, work), /Relevo NOT_FOUND/);
+  await assert.rejects(extension(lucia).tool("relevo_link", { thread: id, new: true }, work), /Relevo NOT_FOUND/);
+
+  // Ana, in it, is told she takes part, and how to act on it.
+  const mine = await extension(ana).tool("relevo_thread", { link }, work);
+  assert.match(mine, /read-only: your person takes part in it\n/);
+  assert.ok(mine.includes(`read it with relevo_thread { id: "${id}" } first`), mine);
+  assert.deepEqual(await asAna(), before, "giving or reading the link changes nothing of the thread");
+
+  // A new link: the old one stops working at once; nothing is written in the thread.
+  const renewed = await extension().tool("relevo_link", { thread: id, new: true }, work);
+  assert.ok(renewed.startsWith(`New link for thread ${id} · the old one stopped working\n`), renewed);
+  const fresh = renewed.split("\n")[1];
+  assert.notEqual(fresh, link);
+  assert.match(renewed, /Nothing was written in the thread/);
+  await assert.rejects(extension(lucia).tool("relevo_thread", { link }, work), /Relevo NOT_FOUND/);
+  assert.match(await extension(lucia).tool("relevo_thread", { link: fresh }, work), /· 2 notes ·/);
+  const after = await asAna();
+  assert.equal(after.notes.length, 2);
+  assert.deepEqual(after.participants, before.participants);
+});
+
+test("with links off, relevo_link and reading by link say so", async () => {
+  const off = await startServer({ env: { RELEVO_LINKS: "false" } });
+  try {
+    const me = off.invite("oscar");
+    off.invite("ana");
+    const ext = loadExtension({ env: { RELEVO_URL: off.url, RELEVO_TOKEN: me }, home });
+    const opened = await api(off, me, "POST", "/api/send", { text: "@ana Roadmap" });
+    await assert.rejects(ext.tool("relevo_link", { thread: opened.thread }, work), /Relevo LINKS_OFF: [\s\S]*mention them in a reply \(@handle\)/);
+    await assert.rejects(ext.tool("relevo_link", { thread: opened.thread, new: true }, work), /Relevo LINKS_OFF: [\s\S]*turned off on this server/);
+    await assert.rejects(ext.tool("relevo_thread", { link: `${off.url}/s/AAAAAAAAAAAAAAAAAAAAAA` }, work), /Relevo LINKS_OFF: [\s\S]*turned off on this server/);
+  } finally {
+    await off.stop();
+  }
+});
