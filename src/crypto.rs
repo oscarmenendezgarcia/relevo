@@ -5,7 +5,7 @@
 //!
 //! A sealed value is one version byte (1), a random 12-byte nonce, then the ciphertext and its
 //! 16-byte tag. Its associated data says where it belongs (`note:<thread>:<note>`,
-//! `title:<thread>`), so a value moved to another row does not open there.
+//! `title:<thread>`, `link:<thread>`), so a value moved to another row does not open there.
 
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -43,6 +43,11 @@ pub fn note_aad(thread: &str, note: &str) -> String {
 /// The associated data of a thread's title.
 pub fn title_aad(thread: &str) -> String {
     format!("title:{thread}")
+}
+
+/// The associated data of a thread's link secret (`crate::link`).
+pub fn link_aad(thread: &str) -> String {
+    format!("link:{thread}")
 }
 
 impl Key {
@@ -249,6 +254,7 @@ mod tests {
                 .is_none()
         );
         assert!(key.open(&title_aad("r_aaaaaaaaaaaa"), &sealed).is_none());
+        assert!(key.open(&link_aad("r_aaaaaaaaaaaa"), &sealed).is_none());
         // Any byte changed: the version, the nonce, the ciphertext or the tag.
         for i in 0..sealed.len() {
             let mut tampered = sealed.clone();

@@ -139,6 +139,14 @@ impl ApiError {
         )
     }
 
+    pub fn links_off() -> Self {
+        Self::new(
+            StatusCode::FORBIDDEN,
+            "LINKS_OFF",
+            "thread links are off on this server: its admin started it with --links false",
+        )
+    }
+
     pub fn internal() -> Self {
         Self::new(
             StatusCode::INTERNAL_SERVER_ERROR,

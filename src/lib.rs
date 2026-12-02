@@ -13,6 +13,7 @@ pub mod db;
 pub mod dist;
 pub mod error;
 pub mod join;
+pub mod link;
 pub mod mcp;
 pub mod mention;
 pub mod release;
@@ -29,7 +30,7 @@ pub mod web;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rusqlite::Connection;
 use tokio::sync::watch;
@@ -53,6 +54,9 @@ pub struct App {
     waits: Mutex<HashMap<String, usize>>,
     /// The tries at invitation codes that do not exist (`crate::join`).
     join_tries: Mutex<join::Tries>,
+    /// The address thread links start with (`crate::link`), set once links are on; unset, they
+    /// are off.
+    links: OnceLock<String>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -90,12 +94,24 @@ impl App {
             news: Mutex::new(HashMap::new()),
             waits: Mutex::new(HashMap::new()),
             join_tries: Mutex::default(),
+            links: OnceLock::new(),
         })
     }
 
     /// The key that seals and opens note text and thread titles.
     pub fn key(&self) -> &crypto::Key {
         &self.key
+    }
+
+    /// Turns thread links on, at `public_url` (the address of invitation links): `serve` does
+    /// unless `--links false`. Only the first call counts.
+    pub fn links_on(&self, public_url: &str) {
+        let _ = self.links.set(public_url.trim_end_matches('/').to_string());
+    }
+
+    /// The address thread links start with, when they are on.
+    pub fn links(&self) -> Option<&str> {
+        self.links.get().map(String::as_str)
     }
 
     /// Tells about every bump of `person`'s channel from now on.

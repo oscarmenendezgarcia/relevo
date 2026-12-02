@@ -322,10 +322,18 @@ fn post_note(
 ) -> Result<String> {
     let id = random_id("r_");
     let title = format!("Relevo {version}");
+    let (link_hash, link_enc, _) = crate::link::new(key, &id);
     tx.execute(
-        "INSERT INTO threads (id, kind, title, opener_id, status, created_at)
-         VALUES (?1, 'global', ?2, ?3, 'open', ?4)",
-        params![id, key.seal(&title_aad(&id), title.as_bytes()), person, now],
+        "INSERT INTO threads (id, kind, title, opener_id, status, created_at, link_hash, link_enc)
+         VALUES (?1, 'global', ?2, ?3, 'open', ?4, ?5, ?6)",
+        params![
+            id,
+            key.seal(&title_aad(&id), title.as_bytes()),
+            person,
+            now,
+            link_hash,
+            link_enc
+        ],
     )?;
     tx.execute(
         "INSERT INTO participants (thread_id, person_id) VALUES (?1, ?2)",

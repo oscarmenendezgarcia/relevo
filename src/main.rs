@@ -71,6 +71,18 @@ enum Command {
         /// --tls-name or the address it listens on, and its port]
         #[arg(long, value_name = "URL", env = "RELEVO_PUBLIC_URL")]
         public_url: Option<String>,
+        /// Every thread has a read-only link, <public url>/s/<secret>, that its participants can
+        /// share (docs/protocol.md, "Links"). `false` turns every link off; turned on again, the
+        /// same links work.
+        #[arg(
+            long,
+            value_name = "BOOL",
+            env = "RELEVO_LINKS",
+            default_value_t = true,
+            action = clap::ArgAction::Set,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        links: bool,
     },
     /// Print the SHA-256 fingerprint of the certificate `serve --tls` uses, for teammates to
     /// compare with what `relevo connect` shows.
@@ -956,6 +968,7 @@ async fn main() -> Result<()> {
             dist,
             no_release_notes,
             public_url: given_url,
+            links,
         } => {
             let (tls, mut public) = server_tls(
                 &db_file,
@@ -995,6 +1008,15 @@ async fn main() -> Result<()> {
                 %url,
                 "invitation links point at this address (--public-url changes it)"
             );
+            if links {
+                app.links_on(&url);
+                tracing::info!(
+                    "thread links are on: each thread's participants can share a read-only \
+                     link to it, {url}/s/… (--links false turns them off)"
+                );
+            } else {
+                tracing::info!("thread links are off (--links false)");
+            }
             // Posted once the server can serve: bound, with its TLS set up.
             release_notes(&app, no_release_notes, db::now_unix());
             if tls.is_none() && !addr.ip().is_loopback() {
