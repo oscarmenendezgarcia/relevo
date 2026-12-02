@@ -894,20 +894,31 @@ if (typeof document !== 'undefined') {
     const key = t.id + (end ? ' end' : '');
     const paint = () => {
       const b = document.querySelector('[data-id="' + CSS.escape(t.id) + '"] .share' + (end ? '.end' : ':not(.end)'));
-      if (b) markCopied(b, end, state.copied.has(key));
+      if (!b) return;
+      // Back to the icon, at once: not the icon fading out where Copied was
+      b.style.transition = 'none';
+      markCopied(b, end, state.copied.has(key));
+      void b.offsetWidth;
+      b.style.transition = '';
     };
-    return linkButton(document, end, state.copied.has(key), () => {
+    const b = linkButton(document, end, state.copied.has(key), () => {
       const write = navigator.clipboard ? navigator.clipboard.writeText(t.link) : Promise.reject();
       write.then(
         () => {
           clearTimeout(state.copied.get(key));
-          state.copied.set(key, setTimeout(() => state.copied.delete(key) && paint(), 1500));
+          state.copied.set(key, setTimeout(() => {
+            state.copied.delete(key);
+            paint();
+          }, 1500));
           paint();
           announce('Link copied');
         },
         () => window.prompt("Couldn't copy the link. Copy it from here:", t.link)
       );
     });
+    // Every row's button has the same name: its row's author and text tell them apart
+    b.setAttribute('aria-describedby', 'row-' + t.id + '-from row-' + t.id + '-text');
+    return b;
   }
 
   /// A closed-up row's latest reply: avatar, name, time and two lines; the thread line runs on
@@ -1079,7 +1090,11 @@ if (typeof document !== 'undefined') {
 
     // Open, the thread ends on its link, as words
     const end = open && shareButton(t, true);
-    if (end) a.append(inColumn(end, false));
+    if (end) {
+      const line = inColumn(end, false);
+      line.classList.add('link-end');
+      a.append(line);
+    }
 
     a.onclick = (e) => {
       if (e.target.closest('.convo')) return;

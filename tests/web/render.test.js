@@ -28,10 +28,11 @@ function fakeDocument() {
       Object.defineProperty(n, bad, { set: refuse(bad), get: refuse(bad) });
     }
     n.insertAdjacentHTML = refuse('insertAdjacentHTML');
-    // Attributes are kept, but none that runs code or loads anything.
+    // Only ARIA attributes (a link button's name), kept to check: nothing that runs code,
+    // loads anything, or carries note text.
     n.attrs = {};
     n.setAttribute = (name, value) => {
-      if (/^(on|src|href|style)/i.test(name)) refuse('setAttribute ' + name)();
+      if (!/^aria-/.test(name)) refuse('setAttribute ' + name)();
       n.attrs[name] = String(value);
     };
     n.appendChild = (c) => {

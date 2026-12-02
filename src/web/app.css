@@ -148,7 +148,8 @@ section + section { margin-top: 32px; }
 /* In the row, "Copied ✓"; at the end of an open thread, "Copy link", then "✓ Copied" */
 .who .share.copied::before { order: 1; }
 .share.end:not(.copied)::before { display: none; }
-.share.end { margin-top: -2px; }
+/* 12 px under the last note, as between notes, whatever comes before it */
+.card > .msg.link-end { margin-top: 12px; }
 .who .share:focus-visible, .card:focus-visible .who .share, .who .share.copied { opacity: 1; }
 /* A touch screen has no hover: always there, faint, with 44 px to tap */
 @media (hover: none), (pointer: coarse) {
