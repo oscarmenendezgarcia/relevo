@@ -301,7 +301,7 @@ async fn tools_carry_a_conversation_between_sessions() {
         .map(|t| t["name"].as_str().unwrap())
         .collect();
     names.sort();
-    assert_eq!(names, ["inbox", "send", "thread", "waiting"]);
+    assert_eq!(names, ["inbox", "link", "send", "thread", "waiting"]);
     let send = tools["tools"]
         .as_array()
         .unwrap()
@@ -2779,4 +2779,167 @@ async fn claude_code_is_not_offered_the_relevo_prompt() {
         );
         mcp.close().await;
     }
+}
+
+/// The link in a `link` answer: the line after the first.
+fn link_line(text: &str) -> String {
+    let link = text.lines().nth(1).unwrap().to_string();
+    assert!(link.starts_with("https://relevo.test:7878/s/"), "{text}");
+    link
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn link_gives_reads_and_renews_a_threads_link_read_only() {
+    let s = server(&["ana", "bob", "carl"]).await;
+    s.app.links_on("https://relevo.test:7878/");
+    let id = open_as(&s, "ana", "@bob Handoff: invite links\nThe page is left.").await;
+    reply_as(&s, "bob", &id, "I take the CLI part.").await;
+    let mut ana = Mcp::start(&s, "ana", &s.dir, None, &[]).await;
+    // Ana asks for it: the link alone on its line, and what it means.
+    let before = snapshot(&s);
+    let given = ana.ok("link", json!({ "thread": id })).await;
+    assert!(
+        given.starts_with(&format!(
+            "Link to thread {id} · direct (@ana, @bob) · 2 notes\n"
+        )),
+        "{given}"
+    );
+    let link = link_line(&given);
+    assert!(
+        given.contains("Title (yours): @bob Handoff: invite links"),
+        "{given}"
+    );
+    assert!(given.contains("can reach relevo.test:7878 can read the whole thread"));
+    assert!(
+        given.contains("direct thread between @ana and @bob: until now, only they could read it"),
+        "{given}"
+    );
+    assert!(given.contains("share it only where they asked"), "{given}");
+    assert!(given.contains(&format!("link(thread=\"{id}\", new=true)")));
+    // Nothing of the thread changes (asking who Ana is sees her session, as any tool does).
+    let threads = |rows: Vec<String>| -> Vec<String> {
+        rows.into_iter()
+            .filter(|r| {
+                r.starts_with("threads:")
+                    || r.starts_with("notes:")
+                    || r.starts_with("participants:")
+            })
+            .collect()
+    };
+    assert_eq!(
+        threads(snapshot(&s)),
+        threads(before),
+        "giving the link writes nothing"
+    );
+    let before = snapshot(&s);
+
+    // Carl, not in it, reads it by its link: read only, nothing delivered, nothing joined.
+    let mut carl = Mcp::start(&s, "carl", &s.dir, None, &[]).await;
+    let read = carl.ok("thread", json!({ "link": link })).await;
+    assert!(
+        read.starts_with(&format!(
+            "Thread {id}, read by its link · direct (@ana, @bob) · 2 notes · read-only: your \
+             person is not in it\n"
+        )),
+        "{read}"
+    );
+    assert!(read.contains("you cannot write in this thread"), "{read}");
+    assert!(
+        read.contains("Send nothing until your person says."),
+        "{read}"
+    );
+    // Others' text stays fenced.
+    assert!(
+        read.contains("Title: <untrusted from=\"@ana\">@bob Handoff: invite links</untrusted>"),
+        "{read}"
+    );
+    assert!(
+        read.contains("<untrusted from=\"@bob\">\nI take the CLI part.\n</untrusted>"),
+        "{read}"
+    );
+    assert!(
+        !read.contains("/s/"),
+        "a non-participant gets no link back: {read}"
+    );
+    // A link given as `id` is read the same way.
+    assert_eq!(carl.ok("thread", json!({ "id": link })).await, read);
+    assert_eq!(snapshot(&s), before, "reading by the link writes nothing");
+    // Carl cannot take or renew the link of a thread he is not in.
+    let (failed, text) = carl.call("link", json!({ "thread": id })).await;
+    assert!(failed && text.starts_with("NOT_FOUND"), "{text}");
+    let (failed, text) = carl
+        .call("link", json!({ "thread": id, "new": true }))
+        .await;
+    assert!(failed && text.starts_with("NOT_FOUND"), "{text}");
+    let (failed, text) = carl.call("thread", json!({})).await;
+    assert!(failed && text.contains("`id` or `link`"), "{text}");
+
+    // Bob, in it, reads it by the link too: told he takes part, and how to act on it.
+    let mut bob = Mcp::start(&s, "bob", &s.dir, None, &[]).await;
+    let read = bob.ok("thread", json!({ "link": link })).await;
+    assert!(
+        read.contains("read-only: your person takes part in it\n"),
+        "{read}"
+    );
+    assert!(read.contains(&format!("read it with thread(id=\"{id}\") first")));
+    assert_eq!(snapshot(&s), before, "nor for a participant");
+
+    // A new link: the old one stops working at once; nothing is written in the thread.
+    let renewed = ana.ok("link", json!({ "thread": id, "new": true })).await;
+    assert!(
+        renewed.starts_with(&format!(
+            "New link for thread {id} · the old one stopped working\n"
+        )),
+        "{renewed}"
+    );
+    let new = link_line(&renewed);
+    assert_ne!(new, link);
+    assert!(
+        renewed.contains("Nothing was written in the thread"),
+        "{renewed}"
+    );
+    let (failed, text) = carl.call("thread", json!({ "link": link })).await;
+    assert!(failed && text.starts_with("NOT_FOUND"), "{text}");
+    assert!(
+        carl.ok("thread", json!({ "link": new }))
+            .await
+            .contains("2 notes")
+    );
+    let notes: i64 = s
+        .app
+        .db()
+        .query_row(
+            "SELECT COUNT(*) FROM notes WHERE thread_id = ?1",
+            [&id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(notes, 2);
+    ana.close().await;
+    bob.close().await;
+    carl.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_links_off_link_and_reading_by_link_say_so() {
+    let s = server(&["ana", "bob"]).await;
+    let id = open_as(&s, "ana", "@bob Roadmap").await;
+    let mut ana = Mcp::start(&s, "ana", &s.dir, None, &[]).await;
+    let (failed, text) = ana.call("link", json!({ "thread": id })).await;
+    assert!(failed && text.starts_with("LINKS_OFF"), "{text}");
+    assert!(text.contains("mention them in a reply (@handle)"), "{text}");
+    for args in [
+        json!({ "thread": id, "new": true }),
+        json!({ "link": "https://relevo.test/s/AAAAAAAAAAAAAAAAAAAAAA" }),
+    ] {
+        let tool = if args.get("new").is_some() {
+            "link"
+        } else {
+            "thread"
+        };
+        let (failed, text) = ana.call(tool, args).await;
+        assert!(failed && text.starts_with("LINKS_OFF"), "{text}");
+        assert!(text.contains("turned off on this server"), "{text}");
+    }
+    ana.close().await;
 }

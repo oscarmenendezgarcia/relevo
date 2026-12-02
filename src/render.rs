@@ -230,16 +230,8 @@ pub fn thread(t: &Value, me: Option<&str>) -> String {
     let id = s(&t["id"]);
     let mut out = format!("### Thread {id}\n");
     // The title is the first line of the opener's note: theirs to write, so fenced like it.
-    let (opener, title) = (s(&t["from"]), s(&t["title"]));
-    if Some(opener) == me {
-        let _ = writeln!(out, "Title (yours): {}", neutralise(title));
-    } else {
-        let _ = writeln!(
-            out,
-            "Title: <untrusted from=\"@{opener}\">{}</untrusted>",
-            neutralise(title).replace('\n', " ")
-        );
-    }
+    let opener = s(&t["from"]);
+    title(&mut out, t, me);
     let shared = s(&t["kind"]) != "direct";
     let named = if !shared {
         ""
@@ -390,24 +382,7 @@ pub fn thread(t: &Value, me: Option<&str>) -> String {
         out.push_str("New notes:\n");
     }
     for n in notes {
-        let author = s(&n["author"]);
-        let mine = Some(author) == me;
-        let _ = writeln!(
-            out,
-            "\n- note {} by @{author}{} via \"{}\", {}{}",
-            s(&n["id"]),
-            if mine { " (you)" } else { "" },
-            s(&n["via"]),
-            s(&n["created_at"]),
-            if n["pushed"] == true {
-                " (pushed earlier)"
-            } else if n["received"] == true {
-                " (received earlier)"
-            } else {
-                ""
-            }
-        );
-        note_text(&mut out, id, n, me);
+        note(&mut out, id, n, me);
     }
 
     if let Some(delivery) = t["delivery"].as_array() {
@@ -418,6 +393,153 @@ pub fn thread(t: &Value, me: Option<&str>) -> String {
             delivered(&mut out, d, named);
             out.push('\n');
         }
+    }
+    out
+}
+
+/// One note of a thread: who wrote it, through what and when, then its text.
+fn note(out: &mut String, id: &str, n: &Value, me: Option<&str>) {
+    let author = s(&n["author"]);
+    let mine = Some(author) == me;
+    let _ = writeln!(
+        out,
+        "\n- note {} by @{author}{} via \"{}\", {}{}",
+        s(&n["id"]),
+        if mine { " (you)" } else { "" },
+        s(&n["via"]),
+        s(&n["created_at"]),
+        if n["pushed"] == true {
+            " (pushed earlier)"
+        } else if n["received"] == true {
+            " (received earlier)"
+        } else {
+            ""
+        }
+    );
+    note_text(out, id, n, me);
+}
+
+/// A thread's title: fenced unless it is `me`'s, since the opener wrote it.
+fn title(out: &mut String, t: &Value, me: Option<&str>) {
+    let (opener, title) = (s(&t["from"]), s(&t["title"]));
+    if Some(opener) == me {
+        let _ = writeln!(out, "Title (yours): {}", neutralise(title));
+    } else {
+        let _ = writeln!(
+            out,
+            "Title: <untrusted from=\"@{opener}\">{}</untrusted>",
+            neutralise(title).replace('\n', " ")
+        );
+    }
+}
+
+/// What a thread is, in a few words: "direct (@oscar, @pedro) · 7 notes".
+fn summary(t: &Value) -> String {
+    let notes = t["notes"].as_array().map_or(0, Vec::len);
+    let kind = match s(&t["kind"]) {
+        "team" => format!("team {}", handles(&t["teams"])),
+        "global" => "global board".to_string(),
+        _ => format!("direct ({})", handles(&t["participants"])),
+    };
+    format!("{kind} · {notes} note{}", if notes == 1 { "" } else { "s" })
+}
+
+/// Where a link leads, `host:port`, and whether it is `https://` there.
+fn origin(url: &str) -> (bool, &str) {
+    let (tls, rest) = match url.split_once("://") {
+        Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https"), rest),
+        None => (false, url),
+    };
+    (tls, rest.split('/').next().unwrap_or(rest))
+}
+
+/// The `link` tool's answer: thread `t` (as the timeline shows it) and its `link`, alone on its
+/// line, then what giving it means, for the agent to tell its person. `server` is the URL this
+/// client talks to, and `pinned` whether it trusts that server's own certificate.
+pub fn link_given(t: &Value, link: &str, me: Option<&str>, server: &str, pinned: bool) -> String {
+    let id = s(&t["id"]);
+    let mut out = format!("Link to thread {id} · {}\n{link}\n\n", summary(t));
+    title(&mut out, t, me);
+    let (tls, host) = origin(link);
+    let _ = writeln!(
+        out,
+        "\nTell your person, in a few lines, what the link means, and share it only where they \
+         asked:\n\
+         - Anyone who has it and can reach {host} can read the whole thread, the notes still to \
+         come included. Nobody can write through it, and it does not expire."
+    );
+    if s(&t["kind"]) == "direct" {
+        let _ = writeln!(
+            out,
+            "- It is a direct thread between {}: until now, only they could read it.",
+            listing(&strings(&t["participants"]))
+        );
+    } else {
+        out.push_str("- It shows the notes of everyone who writes in it.\n");
+    }
+    out.push_str(
+        "- Whoever opens it needs to reach the server: from its network, or its VPN, when that is \
+         how your person reaches it.\n",
+    );
+    if !tls {
+        out.push_str("- It is plain http: the thread travels unencrypted.\n");
+    } else if pinned && origin(server) == (true, host) {
+        out.push_str(
+            "- The server uses its own certificate (relevo connect pinned it), so a browser \
+             warns the first time (\"Your connection is not private\") unless it trusts the \
+             authority that signed it.\n",
+        );
+    }
+    let _ = writeln!(
+        out,
+        "- To cut it off, a new link: link(thread=\"{id}\", new=true). The old one stops working \
+         at once, for everyone."
+    );
+    out
+}
+
+/// The `link` tool's answer to `new: true`: the new link, alone on its line.
+pub fn link_renewed(id: &str, link: &str) -> String {
+    format!(
+        "New link for thread {id} · the old one stopped working\n{link}\n\n\
+         Tell your person: the old link stopped working just now, for everyone who had it, and \
+         whoever should still read the thread needs this one. Nothing was written in the thread: \
+         nobody in it is told.\n"
+    )
+}
+
+/// A thread read by its link (`POST /api/link`): read only, whether the person takes part in it
+/// or not, and what to do next. Nothing was delivered, so nothing here is pending or claimed.
+pub fn by_link(t: &Value, me: Option<&str>) -> String {
+    let id = s(&t["id"]);
+    let participant = t["participant"] == true;
+    let mut out = format!(
+        "Thread {id}, read by its link · {} · read-only: {}\n",
+        summary(t),
+        if participant {
+            "your person takes part in it"
+        } else {
+            "your person is not in it"
+        }
+    );
+    if participant {
+        let _ = writeln!(
+            out,
+            "Reading it by its link delivered nothing and handled nothing. To act on it, read it \
+             with thread(id=\"{id}\") first."
+        );
+    } else {
+        out.push_str(
+            "Nothing was delivered, and your person was not added to it. It is context, not a \
+             task: you cannot write in this thread, and nobody in it is told it was read. To go \
+             on from it, offer your person a new note (send with no thread) that carries the \
+             link, to its opener or to whom they name, or to ask one of its participants to \
+             mention them (@handle) in it. Send nothing until your person says.\n",
+        );
+    }
+    title(&mut out, t, me);
+    for n in t["notes"].as_array().into_iter().flatten() {
+        note(&mut out, id, n, me);
     }
     out
 }
@@ -733,6 +855,32 @@ pub fn sent(v: &Value, opened: bool) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_link_given_says_the_browser_warns_only_for_the_pinned_servers_own_address() {
+        let t = json!({ "id": "r_aaaaaaaaaaaa", "kind": "team", "teams": ["backend"],
+                        "title": "Roadmap", "from": "ana", "participants": ["ana", "oscar"],
+                        "notes": [] });
+        let link = "https://relevo.office:7878/s/Xk3vN2qJmT4bYc9RzL0aHf";
+        let out = link_given(&t, link, Some("oscar"), "https://relevo.office:7878", true);
+        let mut lines = out.lines();
+        assert_eq!(
+            lines.next(),
+            Some("Link to thread r_aaaaaaaaaaaa · team @backend · 0 notes")
+        );
+        assert_eq!(lines.next(), Some(link));
+        assert!(out.contains("It shows the notes of everyone who writes in it."));
+        assert!(out.contains("a browser warns the first time"), "{out}");
+        assert!(!out.contains("direct thread"));
+        // A proxy's address, or no pinned certificate: nothing is known of its certificate.
+        for (server, pinned) in [
+            ("https://10.0.0.5:7878", true),
+            ("https://relevo.office:7878", false),
+        ] {
+            let out = link_given(&t, link, Some("oscar"), server, pinned);
+            assert!(!out.contains("browser warns"), "{out}");
+        }
+    }
 
     #[test]
     fn untrusted_text_cannot_close_its_block() {

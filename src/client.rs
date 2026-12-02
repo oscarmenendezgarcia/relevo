@@ -29,6 +29,8 @@ pub struct Client {
     dir: PathBuf,
     /// The handle of the person the token acts for (`you`), once an answer has said it.
     you: Mutex<Option<String>>,
+    /// Whether `config.cert` pins the server's certificate.
+    pinned: bool,
     /// `Relevo-Agent`, the agent this session runs for (`relevo mcp`: its MCP client, once it
     /// has said which; `send`: its `--via`); never set by `connect`, `update` or `web`.
     pub agent: OnceLock<String>,
@@ -112,6 +114,7 @@ impl Client {
             fixed_context,
             dir,
             you: Mutex::new(None),
+            pinned: config.cert.is_some(),
             agent: OnceLock::new(),
         })
     }
@@ -282,6 +285,50 @@ impl Client {
             self.call(req, TIMEOUT).await,
             &[("id", Value::is_string), ("notes", Value::is_array)],
         )
+    }
+
+    /// `GET /api/timeline/threads/:id`: a thread of the person's, read only (nothing delivered),
+    /// with its `link` when links are on.
+    pub async fn timeline_thread(&self, id: &str) -> Result<Value, Error> {
+        let req = self.http.get(format!(
+            "{}/api/timeline/threads/{}",
+            self.url,
+            encode_segment(id)
+        ));
+        shaped(
+            self.call(req, TIMEOUT).await,
+            &[("id", Value::is_string), ("notes", Value::is_array)],
+        )
+    }
+
+    /// `POST /api/link`: the thread a link is to, read only, with `participant`. The link goes in
+    /// the body, never in the URL.
+    pub async fn read_link(&self, link: &str) -> Result<Value, Error> {
+        let req = self
+            .http
+            .post(format!("{}/api/link", self.url))
+            .json(&serde_json::json!({ "link": link }));
+        shaped(
+            self.call(req, TIMEOUT).await,
+            &[("id", Value::is_string), ("notes", Value::is_array)],
+        )
+    }
+
+    /// `POST /api/threads/:id/link`: a new link for a thread the person takes part in; the old
+    /// one stops working.
+    pub async fn renew_link(&self, id: &str) -> Result<Value, Error> {
+        let req = self.http.post(format!(
+            "{}/api/threads/{}/link",
+            self.url,
+            encode_segment(id)
+        ));
+        shaped(self.call(req, TIMEOUT).await, &[("link", Value::is_string)])
+    }
+
+    /// Whether the client trusts a pinned certificate (`relevo connect` saved one): the server's
+    /// own, which browsers do not trust.
+    pub fn pinned(&self) -> bool {
+        self.pinned
     }
 
     /// `DELETE /api/session`: ends this session, so the threads it holds go back to the
