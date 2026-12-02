@@ -69,14 +69,15 @@ h1 { font-size: 1em; font-weight: 700; margin: 0; }
 @media (max-width: 480px) { .filters .sep { flex-basis: 100%; height: 0; margin: 0; } }
 
 /* Groups */
-h2 { font-size: 13.5px; font-weight: 600; color: var(--text); margin: 0 0 4px; }
+h2 { font-size: 14px; font-weight: 700; color: var(--text); margin: 0 0 4px; }
 h2 .n { color: var(--need); font-variant-numeric: tabular-nums; margin-left: 4px; }
 section + section { margin-top: 32px; }
 
 /* A thread: rows split by a line. It reaches 10px past the column on each side, so the hover
-   surface has room around the text; the line stays in the column's width */
+   surface has room around the text; the line stays in the column's width, a border so that
+   high contrast keeps it */
 .card { position: relative; margin: 0 -10px; padding: 14px 10px; border-radius: 6px; cursor: pointer; }
-.card + .card::before { content: ""; position: absolute; top: 0; left: 10px; right: 10px; height: 1px; background: var(--line); }
+.card + .card::before { content: ""; position: absolute; top: 0; left: 10px; right: 10px; border-top: 1px solid var(--line); }
 
 /* A single message within a card */
 .msg { display: grid; grid-template-columns: 28px 1fr; gap: 12px; }
@@ -216,7 +217,6 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
 @media (hover: hover) {
   .seg button:hover, .filters button:hover, .more:hover, .foot:hover { color: var(--text); }
   /* A faint surface under the row, never a card: no border, no shadow, the lines beside it gone */
-  .card { transition: background-color 120ms; }
   .card:hover { background: var(--hover); }
   .card:hover::before, .card:hover + .card::before { opacity: 0; }
 }

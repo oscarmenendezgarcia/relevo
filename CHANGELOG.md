@@ -9,7 +9,9 @@
 
 **`relevo web` is set in Geist.**
 - The page uses one font, Geist (SIL Open Font License), compiled into the binary and served by `relevo web` itself: nothing is fetched from elsewhere. Italic in a note is Geist's own italic, not the roman slanted by the browser; it is loaded only when a note has some. Code stays in the system's monospace.
-- A calmer page: the *Waiting on you* pill is tinted (amber text and dot on a faint amber ground) instead of solid; *Needs you* and *The rest* stand out above the names; a row gets a faint background under the mouse; the chosen tab is clear in the dark theme; less empty space under the header; on a phone the teams' filters start a line of their own.
+
+**`relevo web` is calmer.**
+- The *Waiting on you* pill is tinted (amber text and dot on a faint amber ground) instead of solid; *Needs you* and *The rest* are bold and in the text colour, no longer grey; a row gets a faint background under the mouse; the chosen tab is clear in the dark theme; less empty space under the header; on a phone the teams' filters start a line of their own.
 
 **For admins**
 - Take a `relevo backup` first. The database moves from layout 10 to 11 when `relevo serve` starts: it takes the key (`RELEVO_KEY_FILE`, else `~/.config/relevo-server/server.key`), making it if missing, encrypts what the database holds, and rewrites it so no plain text is left in its files. That backup, and the ones before, stay plain. 0.8.x refuses a database of layout 11 (docs/install.md, part 6).
