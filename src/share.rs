@@ -254,33 +254,34 @@ fn shown_text(text: &str) -> &str {
     text
 }
 
-/// The first note without its first line when that line is the thread's title, which the page
-/// shows above it, and more follows; as it is otherwise, and when that line opens a list or a
-/// fenced block, which would lose its start.
-fn after_title<'a>(text: &'a str, title: &str) -> &'a str {
+/// A note without the heading mark of its first line (`# Relevo 0.5.0`, as release notes once
+/// began), as the thread's title leaves it out: `#` to `######` and the spaces after them. A `#`
+/// that starts a word (`#431`) is no heading, and stays.
+fn without_heading(text: &str) -> std::borrow::Cow<'_, str> {
     let mut start = 0;
-    let Some(first) = text.split_inclusive('\n').find(|l| {
-        start += l.len();
-        !l.trim().is_empty()
-    }) else {
-        return text;
-    };
-    let rest = &text[start..];
-    let line = first.trim_end_matches(['\n', '\r']);
-    if line.trim().trim_start_matches('#').trim() == title
-        && render::fence(line).is_none()
-        && render::item(line).is_none()
-        && !rest.trim().is_empty()
-    {
-        rest
-    } else {
-        text
+    for line in text.split_inclusive('\n') {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let rest = &line[indent..];
+        if rest.trim().is_empty() {
+            start += line.len();
+            continue;
+        }
+        let marks = rest.chars().take_while(|&c| c == '#').count();
+        let after = &rest[marks..];
+        if indent > 3 || !(1..=6).contains(&marks) || !after.starts_with([' ', '\t', '\n', '\r']) {
+            break;
+        }
+        let kept = after.trim_start_matches([' ', '\t']);
+        let cut = start + indent + marks + (after.len() - kept.len());
+        return format!("{}{}", &text[..start], &text[cut..]).into();
     }
+    text.into()
 }
 
 // ---------- the page ----------
 
-/// A whole page, with `main` inside: no script, nothing loaded but its style and Geist.
+/// A whole page, with `main` inside: no script, nothing loaded but its style and Geist. The
+/// header is relevo web's (the mark and the name); `header_end` takes the place of its tabs.
 fn document(status: StatusCode, title: &str, header_end: &str, main: &str) -> Response {
     let csp = format!(
         "default-src 'none'; style-src {}; font-src 'self'; base-uri 'none'; \
@@ -292,9 +293,9 @@ fn document(status: StatusCode, title: &str, header_end: &str, main: &str) -> Re
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          <meta name=\"referrer\" content=\"no-referrer\">\n\
          <meta name=\"robots\" content=\"noindex, nofollow\">\n\
-         <title>{title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main class=\"page\">\n\
-         <header>{mark}<span class=\"brand\">relevo</span>{header_end}</header>\n{main}</main>\n\
-         </body>\n</html>\n",
+         <title>{title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<div class=\"page\">\n\
+         <header>{mark}<span class=\"brand\">relevo</span>{header_end}</header>\n\
+         <main>\n{main}</main>\n</div>\n</body>\n</html>\n",
         title = escape(title),
         mark = MARK.replace("role=\"img\" aria-label=\"Relevo\"", "aria-hidden=\"true\""),
     );
@@ -319,12 +320,21 @@ fn refused(status: StatusCode, title: &str, line: &str) -> Response {
     document(status, &format!("{title} · Relevo"), "", &main)
 }
 
+/// An open eye, drawn: the seat at the end of the thread, where the reader cannot write.
+const EYE: &str = "<svg viewBox=\"0 0 16 16\" fill=\"none\" stroke=\"currentColor\" \
+    stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\">\
+    <path d=\"M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8Z\"/>\
+    <circle cx=\"8\" cy=\"8\" r=\"2\"/></svg>";
+
+/// The thread as relevo web shows it open, and nothing else: no heading on screen (the title is
+/// the first note's first line, which the note shows), who takes part beside the mark, and,
+/// where a reply would go, one line that says the page is read-only and when it was made.
 fn thread_page(t: &Shown, now: i64) -> Response {
-    let mut main = format!("<h1>{}</h1>\n", escape(&t.title));
-    main.push_str(&format!(
-        "<p class=\"meta\">{}</p>\n<div class=\"convo\">\n",
-        escape(&meta(t, now))
-    ));
+    let mut main = format!(
+        "<h1 class=\"sr\">{}</h1>\n<div class=\"convo\">\n",
+        escape(&t.title)
+    );
+    let mut last_day = String::new();
     for (i, n) in t.notes.iter().enumerate() {
         let avatar = if n.author.system {
             MARK_SMALL
@@ -340,30 +350,28 @@ fn thread_page(t: &Shown, now: i64) -> Response {
                 escape(&initial(&n.author.name))
             )
         };
-        let line = if i + 1 < t.notes.len() {
-            "<span class=\"line\"></span>"
-        } else {
-            ""
-        };
         let bot = if n.author.bot {
             "<span class=\"bot\">bot</span>"
         } else {
             ""
         };
-        let text = shown_text(&n.text);
-        let text = if i == 0 {
-            after_title(text, &t.title)
-        } else {
-            text
-        };
+        let text = without_heading(shown_text(&n.text));
         let body = if text.trim().is_empty() {
             String::new()
         } else {
-            format!("<div class=\"text md\">{}</div>", render::html(text))
+            format!("<div class=\"text md\">{}</div>", render::html(&text))
         };
         let offset = waiting::local_offset(n.created_at);
+        // The day once, on the first note of each: the times after it say only the hour.
+        let day = day(n.created_at, now, offset);
+        let when = if day == last_day {
+            hour(n.created_at, offset)
+        } else {
+            day_time(n.created_at, now, offset)
+        };
+        last_day = day;
         main.push_str(&format!(
-            "<div class=\"msg\">\n<div class=\"av-col\">{avatar}{line}</div>\n\
+            "<div class=\"msg\">\n<div class=\"av-col\">{avatar}<span class=\"line\"></span></div>\n\
              <div class=\"msg-body\">\n<div class=\"who\"><b title=\"{name}\">{name}</b>{bot}\
              <span title=\"via {via}\">via {via}</span><time datetime=\"{iso}\" title=\"{full}\">{when}</time></div>\n\
              {body}\n</div>\n</div>\n",
@@ -371,76 +379,63 @@ fn thread_page(t: &Shown, now: i64) -> Response {
             via = escape(&n.via),
             iso = crate::db::rfc3339(n.created_at),
             full = escape(&full_time(n.created_at, offset)),
-            when = escape(&day_time(n.created_at, now, offset)),
+            when = escape(&when),
         ));
     }
     main.push_str(&format!(
-        "</div>\n<footer>\n<p class=\"now\">Current as of {} ({}). Reload to see newer notes.</p>\n\
-         <p class=\"how\">Read-only, for everyone. On this Relevo server? Your agent can read it \
-         from this address and go on in a new note that links here. To write in this thread, ask \
-         someone in it to mention you.</p>\n</footer>\n",
+        "<div class=\"msg end\">\n<div class=\"av-col\"><span class=\"av seat\">{EYE}</span></div>\n\
+         <p class=\"msg-body\"><b>Read-only</b> <span>Current as of {} ({}). Reload to see newer \
+         notes.</span></p>\n</div>\n</div>\n",
         escape(&day_time(now, now, waiting::local_offset(now))),
         zone(waiting::local_offset(now)),
     ));
+    let header_end = match people_line(&t.people) {
+        (line, _) if line.is_empty() => String::new(),
+        (line, None) => format!("<span class=\"people\">{}</span>", escape(&line)),
+        (line, Some(all)) => format!(
+            "<span class=\"people\" title=\"{}\">{}</span>",
+            escape(&all),
+            escape(&line)
+        ),
+    };
     document(
         StatusCode::OK,
         &format!("{} · Relevo", t.title),
-        "<span class=\"ro\">Read-only</span>",
+        &header_end,
         &main,
     )
 }
 
-/// "Oscar Menéndez, Pedro Gil and a bot · 7 notes · 28 Nov – 2 Dec".
-fn meta(t: &Shown, now: i64) -> String {
-    let humans: Vec<&str> = t
-        .people
+/// Who takes part, in words, short enough for a phone: up to three, "Oscar Menéndez, Pedro Gil
+/// and a bot" (bots counted, not named); past that, the first two people "and 4 more", with
+/// everyone's names for a tooltip. The release notes' author (the server itself) is not named:
+/// the mark beside it says Relevo already.
+fn people_line(people: &[Person]) -> (String, Option<String>) {
+    let people: Vec<&Person> = people.iter().filter(|p| !p.system).collect();
+    let humans: Vec<&str> = people
         .iter()
         .filter(|p| !p.bot)
         .map(|p| p.name.as_str())
         .collect();
-    let bots = t.people.iter().filter(|p| p.bot).count();
-    let mut parts: Vec<String> = Vec::new();
-    if humans.len() > 4 {
-        parts.extend(humans[..3].iter().map(|s| s.to_string()));
-        parts.push(format!("{} others", humans.len() - 3));
-    } else {
-        parts.extend(humans.iter().map(|s| s.to_string()));
-    }
-    match bots {
+    let mut parts: Vec<String> = humans.iter().map(|s| s.to_string()).collect();
+    match people.len() - humans.len() {
         0 => {}
         1 => parts.push("a bot".into()),
         n => parts.push(format!("{n} bots")),
     }
-    let mut out = match parts.split_last() {
+    let mut all = None;
+    if parts.len() > 3 {
+        parts = humans[..2].iter().map(|s| s.to_string()).collect();
+        parts.push(format!("{} more", people.len() - 2));
+        let names: Vec<&str> = people.iter().map(|p| p.name.as_str()).collect();
+        all = Some(names.join(", "));
+    }
+    let line = match parts.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         None => String::new(),
     };
-    let notes = t.notes.len();
-    if !out.is_empty() {
-        out.push_str(" · ");
-    }
-    out.push_str(&format!(
-        "{notes} note{}",
-        if notes == 1 { "" } else { "s" }
-    ));
-    if let (Some(first), Some(last)) = (t.notes.first(), t.notes.last()) {
-        let (from, to) = (
-            day(
-                first.created_at,
-                now,
-                waiting::local_offset(first.created_at),
-            ),
-            day(last.created_at, now, waiting::local_offset(last.created_at)),
-        );
-        out.push_str(" · ");
-        out.push_str(&from);
-        if to != from {
-            out.push_str(" – ");
-            out.push_str(&to);
-        }
-    }
-    out
+    (line, all)
 }
 
 /// The colour of a handle's avatar, as `relevo web` picks it (`c0` to `c7`).
@@ -496,13 +491,13 @@ fn day(at: i64, now: i64, offset: i64) -> String {
 
 /// "28 Nov, 10:12".
 fn day_time(at: i64, now: i64, offset: i64) -> String {
+    format!("{}, {}", day(at, now, offset), hour(at, offset))
+}
+
+/// "10:12".
+fn hour(at: i64, offset: i64) -> String {
     let t = local(at, offset);
-    format!(
-        "{}, {:02}:{:02}",
-        day(at, now, offset),
-        t.hour(),
-        t.minute()
-    )
+    format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
 /// "Saturday 28 November 2026, 10:12 UTC+1", for a time's tooltip.
@@ -942,48 +937,61 @@ mod tests {
 
     #[test]
     fn who_takes_part_in_words() {
-        let at = 1_796_169_600;
-        let note = |at| Note {
-            author: person("A", false),
-            via: "x".into(),
-            created_at: at,
-            text: String::new(),
-        };
-        let shown = |people, notes| Shown {
-            title: String::new(),
-            people,
-            notes,
-        };
-        let t = shown(
-            vec![
+        let line = |people: &[Person]| people_line(people);
+        assert_eq!(
+            line(&[
                 person("Oscar", false),
                 person("Pedro", false),
                 person("Digest", true),
-            ],
-            vec![note(at - 4 * 86400), note(at)],
+            ]),
+            ("Oscar, Pedro and a bot".into(), None)
+        );
+        assert_eq!(line(&[person("Oscar", false)]), ("Oscar".into(), None));
+        assert_eq!(
+            line(&[person("A", true), person("B", true)]),
+            ("2 bots".into(), None)
         );
         assert_eq!(
-            meta(&t, at),
-            "Oscar, Pedro and a bot · 2 notes · 28 Nov – 2 Dec"
+            line(&[person("A", false), person("B", false), person("C", false)]),
+            ("A, B and C".into(), None)
         );
-        let t = shown(vec![person("Oscar", false)], vec![note(at)]);
-        assert_eq!(meta(&t, at), "Oscar · 1 note · 2 Dec");
-        let many = ["A", "B", "C", "D", "E"].map(|n| person(n, false)).into();
-        let t = shown(many, vec![note(at)]);
-        assert_eq!(meta(&t, at), "A, B, C and 2 others · 1 note · 2 Dec");
+        // Past three, two people and how many more, everyone in the tooltip.
+        let many: Vec<Person> = ["A", "B", "C"]
+            .map(|n| person(n, false))
+            .into_iter()
+            .chain([person("Bot", true)])
+            .collect();
+        assert_eq!(
+            line(&many),
+            ("A, B and 2 more".into(), Some("A, B, C, Bot".into()))
+        );
+        let bots: Vec<Person> = ["A", "B", "C", "D"].map(|n| person(n, true)).into();
+        assert_eq!(line(&bots), ("4 bots".into(), None));
+        // The server itself, the release notes' author, is not named.
+        let mut relevo = person("Relevo", false);
+        relevo.system = true;
+        assert_eq!(line(&[relevo]), (String::new(), None));
     }
 
     #[test]
-    fn the_first_note_leaves_out_the_title_above_it() {
-        assert_eq!(after_title("Roadmap\n\nThree", "Roadmap"), "\nThree");
-        assert_eq!(after_title("\n  \n# Roadmap\r\nThree", "Roadmap"), "Three");
-        // A first line that opens a fenced block or a list stays: the note would lose its start.
-        assert_eq!(after_title("```\nx\n```", "```"), "```\nx\n```");
-        assert_eq!(after_title("- one\n- two", "- one"), "- one\n- two");
-        // Only a title: the note stays whole; another first line, or a cut title, too.
-        assert_eq!(after_title("Roadmap", "Roadmap"), "Roadmap");
-        assert_eq!(after_title("Roadmap\n  ", "Roadmap"), "Roadmap\n  ");
-        assert_eq!(after_title("Other\nThree", "Roadmap"), "Other\nThree");
+    fn a_heading_mark_on_the_first_line_goes() {
+        assert_eq!(
+            without_heading("# Relevo 0.5.0\n\n- a"),
+            "Relevo 0.5.0\n\n- a"
+        );
+        assert_eq!(without_heading("\n  ### Plan\nb"), "\nPlan\nb");
+        assert_eq!(without_heading("#\nb"), "\nb");
+        // Not a heading: a word that starts with #, seven marks, or a later line.
+        for text in ["#431 is open", "####### x", "a\n# b", "    # code", ""] {
+            assert_eq!(without_heading(text), text);
+        }
+    }
+
+    #[test]
+    fn times_say_the_hour_alone_within_a_day() {
+        let at = 1_796_169_600 + 9 * 3600;
+        assert_eq!(hour(at, 0), "09:00");
+        assert_eq!(hour(at, -3600), "08:00");
     }
 
     #[test]

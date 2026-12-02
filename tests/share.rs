@@ -188,20 +188,24 @@ async fn the_page_shows_the_thread_escaped_with_strict_headers() {
     assert!(body.contains("<meta name=\"robots\" content=\"noindex, nofollow\">"));
     assert!(body.contains("<meta name=\"referrer\" content=\"no-referrer\">"));
 
-    // The thread: its title, who takes part, every note with its author, `via` and time.
+    // The thread: its title (for the tab and screen readers), who takes part, every note with
+    // its author, `via` and time, and one line that says it is read-only and when it was made.
     assert!(
         body.contains("<title>@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt; · Relevo</title>")
     );
-    assert!(body.contains("<h1>@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt;</h1>"));
     assert!(
-        body.contains("<p class=\"meta\">ANA, BOB and a bot · 3 notes · 8 Nov</p>"),
+        body.contains("<h1 class=\"sr\">@bob Roadmap &lt;script&gt;alert(1)&lt;/script&gt;</h1>")
+    );
+    assert!(
+        body.contains("<span class=\"people\">ANA, BOB and a bot</span>"),
         "{body}"
     );
     assert!(body.contains("<b title=\"CARL\">CARL</b><span class=\"bot\">bot</span>"));
     assert!(body.contains("datetime=\"2026-11-08T10:41:00Z\""));
     assert!(body.contains(">8 Nov, "));
-    assert!(body.contains("<span class=\"ro\">Read-only</span>"));
-    assert!(body.contains("Current as of 8 Nov, "));
+    assert_eq!(body.matches("Read-only").count(), 1, "{body}");
+    assert!(body.contains("<b>Read-only</b> <span>Current as of 8 Nov, "));
+    assert!(body.contains("Reload to see newer notes."));
     // The notes, as relevo web renders them, and every tag in them escaped.
     assert!(body.contains(
         "<ul><li>Invite links</li><li><strong>Retention</strong>, <em>maybe</em></li></ul>"
@@ -252,7 +256,7 @@ async fn the_page_shows_nothing_else_and_changes_nothing() {
     assert_eq!(page.status, StatusCode::OK);
     assert!(
         page.body
-            .contains("<p class=\"meta\">ANA and BOB · 2 notes · 8 Nov</p>")
+            .contains("<span class=\"people\">ANA and BOB</span>")
     );
     assert!(!page.body.contains("CARL") && !page.body.contains("DAVE"));
 }
@@ -431,16 +435,16 @@ async fn a_secret_is_never_logged() {
 }
 
 #[tokio::test]
-async fn the_first_note_does_not_repeat_the_title_and_release_notes_carry_the_mark() {
+async fn the_first_note_is_whole_and_release_notes_carry_the_mark() {
     let t = team(true);
     let (_, link) = thread(&t).await;
     let page = t.open(&link).await;
-    // The title is the first note's first line: shown once, as the heading (and in <title>).
-    assert_eq!(page.body.matches("Roadmap &lt;script&gt;").count(), 2);
-    assert!(
-        page.body
-            .contains("<div class=\"text md\"><p>Three candidates:</p>")
-    );
+    // No heading on screen: the title is the first note's first line, which the note shows.
+    assert!(page.body.contains(
+        "<div class=\"text md\"><p><span class=\"mention\">@bob</span> Roadmap \
+         &lt;script&gt;alert(1)&lt;/script&gt;</p><p>Three candidates:</p>"
+    ));
+    assert!(!page.body.contains("<h1>"));
 
     let id = {
         let conn = t.app.db();
@@ -456,13 +460,59 @@ async fn the_first_note_does_not_repeat_the_title_and_release_notes_carry_the_ma
     };
     let page = t.open(&link_of(&t, &id)).await;
     assert_eq!(page.status, StatusCode::OK);
-    assert!(page.body.contains("<h1>Relevo 0.5.0</h1>"), "{}", page.body);
+    assert!(
+        page.body.contains("<h1 class=\"sr\">Relevo 0.5.0</h1>"),
+        "{}",
+        page.body
+    );
     assert!(
         page.body
             .contains("class=\"av system\" aria-hidden=\"true\"")
     );
     assert!(page.body.contains("<ul><li>Notes of 0.5.0.</li></ul>"));
     assert!(!page.body.contains("<span class=\"bot\">"));
+    // The server, who wrote it, is not named beside the mark.
+    assert!(!page.body.contains("class=\"people\""));
+}
+
+#[tokio::test]
+async fn a_heading_mark_on_a_notes_first_line_is_left_out() {
+    let t = team(true);
+    let sent = t
+        .send(
+            "ana",
+            json!({ "text": "# Relevo 0.5.0\n\n@bob #431 is open\n# not a heading here" }),
+        )
+        .await;
+    let page = t.open(sent["link"].as_str().unwrap()).await;
+    assert!(page.body.contains(
+        "<div class=\"text md\"><p>Relevo 0.5.0</p><p><span class=\"mention\">@bob</span> \
+         #431 is open<br># not a heading here</p></div>"
+    ));
+    assert!(page.body.contains("<title>Relevo 0.5.0 · Relevo</title>"));
+}
+
+#[tokio::test]
+async fn a_notes_time_names_its_day_once() {
+    let t = team(true);
+    let (id, _) = thread(&t).await;
+    t.app.clock.advance(86_400);
+    t.send("bob", json!({ "thread": id, "text": "@ana next day" }))
+        .await;
+    let page = t.open(&link_of(&t, &id)).await;
+    let pieces: Vec<&str> = page.body.split("</time>").collect();
+    let times: Vec<&str> = pieces[..pieces.len() - 1]
+        .iter()
+        .map(|s| s.rsplit('>').next().unwrap())
+        .collect();
+    // The server's zone is the test's: only the shape of each is checked.
+    assert_eq!(times.len(), 4, "{times:?}");
+    assert!(
+        times[0].contains(" Nov, ") && times[3].contains(" Nov, "),
+        "{times:?}"
+    );
+    assert!(times[1].len() == 5 && times[2].len() == 5, "{times:?}");
+    assert_ne!(times[0], times[3]);
 }
 
 #[tokio::test]

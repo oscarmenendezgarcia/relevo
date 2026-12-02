@@ -1,6 +1,7 @@
-/* A thread's page (/s/<secret>, src/share.rs): the look of relevo web (src/web/app.css: its
-   tokens, Geist, the 720 px column), self-contained but for the font, which this server serves
-   next to the page. Dark and light follow the system. */
+/* A thread's page (/s/<secret>, src/share.rs): a thread as relevo web shows it open, and nothing
+   else. Its tokens, rows and sizes are relevo web's (src/web/app.css): change them there first.
+   Self-contained but for the font, which this server serves next to the page. Dark and light
+   follow the system; all text is at least 4.5:1 on its background. */
 @font-face {
   font-family: "Geist"; src: url(geist.woff2) format("woff2");
   font-weight: 400 700; font-style: normal; font-display: swap;
@@ -11,32 +12,35 @@
 }
 :root {
   color-scheme: dark light;
-  --bg: #0b0c0f; --text: #e7e9ee; --body: #b9bec8; --faint: #7f8896; --line: #1c1f26;
-  --soft: #14161b; --bot: #9794ff;
+  --bg: #0b0c0f; --text: #e7e9ee; --faint: #7f8896; --soft: #14161b; --mention: #a9bcff;
+  --bot: #9794ff;
   --thread-line: color-mix(in srgb, var(--faint) 35%, transparent);
   --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: light) {
-  :root {
-    --bg: #ffffff; --text: #15161a; --body: #4a5160; --faint: #616a78; --line: #eceef2;
-    --soft: #f5f6f8; --bot: #5b4fd8;
-  }
+  :root { --bg: #ffffff; --text: #15161a; --faint: #616a78; --soft: #f5f6f8; --mention: #3b55d9; --bot: #5b4fd8; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+.sr {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 .page { max-width: 720px; margin: 0 auto; padding: 28px 20px 64px; }
 
-header { display: flex; align-items: center; gap: 10px; margin-bottom: 32px; }
+/* The header of relevo web; who takes part where its tabs are, one line, cut if need be */
+header { display: flex; align-items: center; gap: 10px; margin-bottom: 28px; }
 header svg { width: 24px; height: 24px; display: block; flex: none; }
-.brand { font-weight: 700; }
-.ro { margin-left: auto; font-size: 13px; color: var(--faint); }
-h1 { font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -.01em; margin: 0 0 6px; text-wrap: balance; overflow-wrap: anywhere; }
-.meta { margin: 0 0 20px; padding-bottom: 20px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--faint); }
+.brand { font-weight: 700; flex: none; }
+.people {
+  margin-left: auto; min-width: 0; padding-left: 12px; font-size: 13px; color: var(--faint);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* A note: avatar on the left, the line of the thread down to the next one */
 .msg { display: grid; grid-template-columns: 28px 1fr; gap: 12px; }
-.msg + .msg { margin-top: 16px; }
+.msg + .msg { margin-top: 12px; }
 .av-col { display: flex; flex-direction: column; align-items: center; }
 .av {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
@@ -46,7 +50,8 @@ h1 { font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -.01e
 .c0 { --c: #93c5fd; } .c1 { --c: #f9a8d4; } .c2 { --c: #86efac; }
 .c3 { --c: #c4b5fd; } .c4 { --c: #fcd34d; } .c5 { --c: #fdba74; }
 .c6 { --c: #67e8f9; } .c7 { --c: #fca5a5; }
-.line { flex: 1; width: 2px; background: var(--thread-line); margin: 4px 0 -12px; min-height: 14px; border-radius: 1px; }
+/* Runs through the 12px between notes and stops 4px short of the next avatar */
+.line { flex: 1; width: 2px; background: var(--thread-line); margin: 4px 0 -8px; min-height: 14px; border-radius: 1px; }
 .msg-body { min-width: 0; overflow-wrap: anywhere; }
 /* The header stays one line: "via …" gives way first, then the name; the time keeps its place */
 .who { display: flex; gap: 7px; flex-wrap: nowrap; min-width: 0; font-size: 13px; color: var(--faint); align-items: baseline; }
@@ -70,6 +75,18 @@ h1 { font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -.01e
 .who time { flex-shrink: 0; margin-left: auto; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .text { color: var(--text); margin-top: 2px; }
 
+/* Where a reply would go, the seat of relevo web's "Waiting on you", empty: an eye in a dotted
+   ring, the word for it in its name's place, and when the page was made. 13px: with the ring's -1px
+   margin, the line stops 4px short of it, as at every avatar */
+.msg.end { margin-top: 13px; }
+.av.seat {
+  width: 30px; height: 30px; margin: -1px; background: transparent; color: var(--faint);
+  border: 2px dotted currentColor;
+}
+.av.seat svg { width: 14px; height: 14px; display: block; }
+.end .msg-body { margin: 0; min-height: 28px; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: 7px; font-size: 13px; color: var(--faint); }
+.end .msg-body b { font-size: 15px; font-weight: 600; }
+
 /* Note text, as src/share.rs renders it: the rules of relevo web */
 .md p { margin: 0 0 6px; }
 .md ul { margin: 0 0 6px; padding-left: 1.25em; }
@@ -79,14 +96,9 @@ h1 { font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -.01e
 code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); padding: 1px 4px; border-radius: 4px; }
 .md pre { font-family: var(--mono); font-size: 12.5px; background: var(--soft); border-radius: 6px; padding: 8px 10px; margin: 6px 0; overflow-x: auto; }
 .md pre code { padding: 0; }
-.mention { color: var(--text); font-weight: 500; }
+.mention { color: var(--mention); }
 
-footer { margin-top: 28px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 13px; }
-footer p { margin: 0 0 4px; }
-.now { color: var(--body); }
-.how { color: var(--faint); }
-
-/* A link that does not work */
+/* A link that does not work: the header, and two lines where the thread would be */
 .gone { text-align: center; margin-top: 96px; }
-.gone h1 { font-size: 17px; font-weight: 600; margin: 0 0 4px; }
+.gone h1 { font-size: 17px; font-weight: 600; margin: 0 0 4px; text-wrap: balance; }
 .gone p { margin: 0; font-size: 13px; color: var(--faint); }
