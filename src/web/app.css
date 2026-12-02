@@ -214,9 +214,14 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
   /* Gentler, not none: the seat, your name and the pill just fade in */
   .turn.grow .ghost, .turn.grow .msg-body { animation: fade 150ms ease-out both; }
 }
-@media (hover: hover) {
+/* A mouse only: a tap on a touch screen would leave a hover behind. Tabs and filters change at once
+   (often by keyboard, many times a day); a row's surface and the lines beside it cross-fade, a
+   colour change and nothing that moves, so reduced motion keeps it */
+@media (hover: hover) and (pointer: fine) {
   .seg button:hover, .filters button:hover, .more:hover, .foot:hover { color: var(--text); }
   /* A faint surface under the row, never a card: no border, no shadow, the lines beside it gone */
+  .card { transition: background-color 120ms ease; }
+  .card::before { transition: opacity 120ms ease; }
   .card:hover { background: var(--hover); }
   .card:hover::before, .card:hover + .card::before { opacity: 0; }
 }
