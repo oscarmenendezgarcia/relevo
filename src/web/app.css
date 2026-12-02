@@ -1,9 +1,14 @@
 /* relevo web: the timeline (docs/web.md, docs/design/web-sketch.html). One font, Geist, served by
-   the binary (assets/fonts/), the system's while it loads; code in the system's monospace. Dark
-   and light follow the system. All text is at least 4.5:1 on its background. */
+   the binary (assets/fonts/), the system's while it loads; its italic is loaded only when a note
+   has some; code in the system's monospace. Dark and light follow the system. All text is at
+   least 4.5:1 on its background. */
 @font-face {
   font-family: "Geist"; src: url(/geist.woff2) format("woff2");
   font-weight: 400 700; font-style: normal; font-display: swap;
+}
+@font-face {
+  font-family: "Geist"; src: url(/geist-italic.woff2) format("woff2");
+  font-weight: 400 700; font-style: italic; font-display: swap;
 }
 :root {
   color-scheme: dark light;

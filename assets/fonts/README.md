@@ -1,8 +1,8 @@
 # The web page's font
 
-`geist.woff2` is [Geist](https://github.com/vercel/geist-font) 1.800 (SIL Open Font License 1.1, `OFL.txt`), the one font of `relevo web` (docs/web.md). It is compiled into the binary and served at `/geist.woff2`.
+`geist.woff2` and `geist-italic.woff2` are [Geist](https://github.com/vercel/geist-font) 1.800 (SIL Open Font License 1.1, `OFL.txt`), the one font of `relevo web` (docs/web.md), and its italic. They are compiled into the binary and served at `/geist.woff2` and `/geist-italic.woff2`.
 
-It is cut down from `Geist[wght].ttf` of [google/fonts](https://github.com/google/fonts/tree/main/ofl/geist) (fontTools 4.64): one variable file, weights 400 to 700, Latin and Latin Extended (the ranges Google Fonts uses) and the arrows `U+2190-2199`, with the features `tnum` (tabular figures) and `case` kept, and the name table whole: it holds the copyright and the licence. fontTools needs `brotli` to write woff2.
+They are cut down from `Geist[wght].ttf` and `Geist-Italic[wght].ttf` of [google/fonts](https://github.com/google/fonts/tree/main/ofl/geist) (fontTools 4.64), each the same way: one variable file, weights 400 to 700, Latin and Latin Extended (the ranges Google Fonts uses) and the arrows `U+2190-2199`, with the features `tnum` (tabular figures) and `case` kept, and the name table whole: it holds the copyright and the licence. fontTools needs `brotli` to write woff2. The italic is made by the same two commands, with `Geist-Italic[wght].ttf`, `geist-italic-400-700.ttf` and `geist-italic.woff2` in place of the roman's names.
 
 ```sh
 fonttools varLib.instancer 'Geist[wght].ttf' wght=400:700 -o geist-400-700.ttf

@@ -8,7 +8,7 @@
 - It does not protect against whoever controls the server: they can read the key, and the notes, as the server does. Backups from before 0.9.0 stay in plain text.
 
 **`relevo web` is set in Geist.**
-- The page uses one font, Geist (SIL Open Font License), compiled into the binary and served by `relevo web` itself: nothing is fetched from elsewhere. Code stays in the system's monospace.
+- The page uses one font, Geist (SIL Open Font License), compiled into the binary and served by `relevo web` itself: nothing is fetched from elsewhere. Italic in a note is Geist's own italic, not the roman slanted by the browser; it is loaded only when a note has some. Code stays in the system's monospace.
 
 **For admins**
 - Take a `relevo backup` first. The database moves from layout 10 to 11 when `relevo serve` starts: it takes the key (`RELEVO_KEY_FILE`, else `~/.config/relevo-server/server.key`), making it if missing, encrypts what the database holds, and rewrites it so no plain text is left in its files. That backup, and the ones before, stay plain. 0.8.x refuses a database of layout 11 (docs/install.md, part 6).
