@@ -566,6 +566,8 @@ test("relevo_link gives and renews a thread's link, and relevo_thread reads one 
   assert.doesNotMatch(read, /\/s\//);
   // A link given as `id` is read the same way.
   assert.equal(await extension(lucia).tool("relevo_thread", { id: link }, work), read);
+  assert.equal(await extension(lucia).tool("relevo_thread", { id: link.replace("http://", "") }, work), read);
+  await assert.rejects(extension().tool("relevo_link", { thread: link }, work), /That is a thread's link, not its id/);
   await assert.rejects(extension(lucia).tool("relevo_thread", {}, work), /`id` or `link`/);
   // Nor can she take or renew the link of a thread she is not in.
   await assert.rejects(extension(lucia).tool("relevo_link", { thread: id }, work), /Relevo NOT_FOUND/);

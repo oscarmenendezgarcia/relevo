@@ -533,8 +533,8 @@ pub fn by_link(t: &Value, me: Option<&str>) -> String {
             "Nothing was delivered, and your person was not added to it. It is context, not a \
              task: you cannot write in this thread, and nobody in it is told it was read. To go \
              on from it, offer your person a new note (send with no thread) that carries the \
-             link, to its opener or to whom they name, or to ask one of its participants to \
-             mention them (@handle) in it. Send nothing until your person says.\n",
+             link, to its opener or to whom they name, or that they ask one of its \
+             participants to mention them (@handle) in it. Send nothing until your person says.\n",
         );
     }
     title(&mut out, t, me);

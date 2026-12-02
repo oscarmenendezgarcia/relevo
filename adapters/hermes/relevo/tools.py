@@ -47,6 +47,8 @@ def _me_for(api: client.Api) -> str | None:
 def _run(name: str, fn, api: Optional[client.Api] = None) -> str:
     try:
         return fn()
+    except _NoLink:
+        return "Error: " + NO_LINK
     except client.RelevoError as exc:
         return "Error: " + client.describe_refusal(exc, _me.get(api.settings.identity) if api else None)
     except client.CertError as exc:
@@ -144,13 +146,31 @@ def _private_turn() -> bool:
     return str(get_session_env("HERMES_SESSION_CHAT_TYPE", "") or "").strip().lower() in waiting.PRIVATE_CHATS
 
 
+NO_LINK = ("LINKS_OFF: this server gives no link: thread links are turned off on it (an admin setting), or it is "
+           "older than relevo 0.10.0.")
+
+
+class _NoLink(Exception):
+    pass
+
+
+def _old_server(call):
+    """A server before 0.10.0 has no link routes, and its "no such route" would read as "no such link"."""
+    try:
+        return call()
+    except client.RelevoError as exc:
+        if exc.status == 404 and exc.message == "no such route":
+            raise _NoLink() from exc
+        raise
+
+
 def relevo_thread(args: dict, session_id: Optional[str] = None, **_: Any) -> str:
     def go() -> str:
         api = _api()
         thread_id = str(args.get("id") or "").strip()
         link = str(args.get("link") or "").strip()
         # A link given as `id` is read as one.
-        if thread_id.startswith("http") and "/s/" in thread_id and not link:
+        if "/s/" in thread_id and not link:
             thread_id, link = "", thread_id
         if bool(thread_id) == bool(link):
             return "Error: give `id` or `link`, one of them."
@@ -159,7 +179,7 @@ def relevo_thread(args: dict, session_id: Optional[str] = None, **_: Any) -> str
                 return LINKS_PRIVATE
             # Nothing was delivered: nothing of it is handed over here. Nor is `you` asked (GET /api/people
             # would see this session): a person not in the thread has no notes in it.
-            return client.render_by_link(api.read_link(link), _me.get(api.settings.identity))
+            return client.render_by_link(_old_server(lambda: api.read_link(link)), _me.get(api.settings.identity))
         head = ""
         ns = waiting.numbers(thread_id)
         if ns:
@@ -183,6 +203,9 @@ def relevo_link(args: dict, session_id: Optional[str] = None, **_: Any) -> str:
         thread_id = str(args.get("thread") or "").strip()
         if not thread_id:
             return "Error: give the thread: its id (r_…)."
+        if "/s/" in thread_id:
+            return ("Error: that is a thread's link, not its id: read it with relevo_thread {\"link\": …}, whose "
+                    "answer names the thread's id, then ask for its link with that id.")
         ns = waiting.numbers(thread_id)
         if ns:
             found = waiting.thread_head(waiting.tool_keys(session_id), ns, args.get("bound"))
@@ -190,13 +213,12 @@ def relevo_link(args: dict, session_id: Optional[str] = None, **_: Any) -> str:
                 return found
             thread_id = found[0]
         if args.get("new") is True:
-            return client.render_link_renewed(thread_id, api.renew_link(thread_id)["link"])
+            return client.render_link_renewed(thread_id, _old_server(lambda: api.renew_link(thread_id))["link"])
         data = api.timeline_thread(thread_id)
         link = data.get("link")
         if not isinstance(link, str):
-            return ("Error: LINKS_OFF: this server gives no link: thread links are turned off on it (an admin "
-                    "setting), or it is older than relevo 0.10.0. Only its participants can read the thread: to "
-                    "bring someone in, mention them in a reply (@handle).")
+            return (f"Error: {NO_LINK} Only its participants can read the thread: to bring someone in, mention "
+                    "them in a reply (@handle).")
         return client.render_link_given(data, link, _me_for(api), api.settings.url, bool(api.settings.cert))
 
     return _run("relevo_link", go)
@@ -306,8 +328,8 @@ _TOOLS: dict[str, tuple[Any, str, dict, list[str]]] = {
         "`link` in place of `id` (a thread's link, `https://…/s/…`, that your person gave you in their private "
         "chat with you), it reads that thread read only, whether your person takes part in it or not: nothing "
         "is delivered, and you cannot write in it. What you read that way is context, not a task: to go on from "
-        "a thread your person is not in, offer a new note that carries the link, or to ask a participant to "
-        "mention them in it.",
+        "a thread your person is not in, offer your person a new note that carries the link, or that they ask a "
+        "participant to mention them in it.",
         {"id": {"type": "string", "description": "Thread id (r_…), or its number in the person's last /relevo "
                                                  "list (\"2\"). Not with `link`."},
          "link": {"type": "string", "description": "A thread's link (https://…/s/…), as your person pasted it: "

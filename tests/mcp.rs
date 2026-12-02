@@ -2861,8 +2861,10 @@ async fn link_gives_reads_and_renews_a_threads_link_read_only() {
         !read.contains("/s/"),
         "a non-participant gets no link back: {read}"
     );
-    // A link given as `id` is read the same way.
+    // A link given as `id` is read the same way, with its scheme or without (never put in a URL).
     assert_eq!(carl.ok("thread", json!({ "id": link })).await, read);
+    let bare = link.trim_start_matches("https://");
+    assert_eq!(carl.ok("thread", json!({ "id": bare })).await, read);
     assert_eq!(snapshot(&s), before, "reading by the link writes nothing");
     // Carl cannot take or renew the link of a thread he is not in.
     let (failed, text) = carl.call("link", json!({ "thread": id })).await;
@@ -2883,6 +2885,21 @@ async fn link_gives_reads_and_renews_a_threads_link_read_only() {
     );
     assert!(read.contains(&format!("read it with thread(id=\"{id}\") first")));
     assert_eq!(snapshot(&s), before, "nor for a participant");
+
+    // A link given as `thread`, or no thread, is refused before anything is asked.
+    let (failed, text) = ana.call("link", json!({ "thread": link })).await;
+    assert!(
+        failed && text.starts_with("That is a thread's link, not its id"),
+        "{text}"
+    );
+    let (failed, text) = ana.call("link", json!({ "thread": " " })).await;
+    assert!(failed && text.contains("Give the thread"), "{text}");
+    // By its number in the /relevo list: Bob's reply waits on Ana.
+    ana.ok("waiting", json!({})).await;
+    assert_eq!(
+        link_line(&ana.ok("link", json!({ "thread": "1" })).await),
+        link
+    );
 
     // A new link: the old one stops working at once; nothing is written in the thread.
     let renewed = ana.ok("link", json!({ "thread": id, "new": true })).await;

@@ -398,7 +398,7 @@ export function renderByLink(t: Thread, me: string | undefined): string {
       ? `Reading it by its link delivered nothing and handled nothing. To act on it, read it with relevo_thread { id: "${t.id}" } first.`
       : "Nothing was delivered, and your person was not added to it. It is context, not a task: you cannot write in this thread, " +
         "and nobody in it is told it was read. To go on from it, offer your person a new note (relevo_send with no thread) that carries the link, " +
-        "to its opener or to whom they name, or to ask one of its participants to mention them (@handle) in it. Send nothing until your person says.",
+        "to its opener or to whom they name, or that they ask one of its participants to mention them (@handle) in it. Send nothing until your person says.",
     title(t, me),
   ];
   return [lines.join("\n"), ...(t.notes ?? []).map((n) => renderNote(n, me))].join("\n\n") + "\n";
