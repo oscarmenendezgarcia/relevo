@@ -787,10 +787,13 @@ mod tests {
     /// text never reaches innerHTML (the script does not use it at all).
     #[test]
     fn the_page_loads_nothing_remote_and_never_sets_html() {
+        // The link button's icons are SVG in `data:` URLs: their namespace is a name, not an
+        // address, and the only `http://` allowed.
+        let style = STYLE.replace("xmlns='http://www.w3.org/2000/svg'", "");
         for (name, file) in [
             ("index.html", INDEX),
             ("app.js", SCRIPT),
-            ("app.css", STYLE),
+            ("app.css", style.as_str()),
         ] {
             for bad in [
                 "innerHTML",
@@ -806,9 +809,11 @@ mod tests {
                 assert!(!file.contains(bad), "{name} has {bad}");
             }
         }
-        // The only `url(`s are the font and its italic, this server's own files.
+        // The only `url(`s are the font and its italic, this server's own files, and the link
+        // button's two icons, inline.
         assert!(!INDEX.contains("url(") && !SCRIPT.contains("url("));
-        assert_eq!(STYLE.matches("url(").count(), 2);
+        assert_eq!(STYLE.matches("url(").count(), 4);
+        assert_eq!(STYLE.matches("url(\"data:image/svg+xml,").count(), 2);
         assert!(STYLE.contains("src: url(/geist.woff2) format(\"woff2\");"));
         assert!(STYLE.contains("src: url(/geist-italic.woff2) format(\"woff2\");"));
         // The only scripts are files of this server's.

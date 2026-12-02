@@ -249,6 +249,27 @@ function noteHeader(doc, name, bot, label, time) {
   return who;
 }
 
+/// The button that copies a thread's link: in a row, an icon before the time; at the end of an
+/// open thread (`end`), the words *Copy link*. Its click copies (`copy`) and stops there: the row
+/// around it neither opens nor closes, by mouse or by key (Enter and Space click a button).
+function linkButton(doc, end, copied, copy) {
+  const b = doc.createElement('button');
+  b.type = 'button';
+  b.setAttribute('aria-label', 'Copy link to this thread');
+  markCopied(b, end, copied);
+  b.onclick = (e) => {
+    e.stopPropagation();
+    copy();
+  };
+  return b;
+}
+
+/// A link button as it shows: *Copied* for a moment after it copied, else at rest.
+function markCopied(b, end, copied) {
+  b.className = 'share' + (end ? ' end' : '') + (copied ? ' copied' : '');
+  b.textContent = copied ? 'Copied' : end ? 'Copy link' : '';
+}
+
 /// The first line that is not blank, as the server makes the title of it (docs/protocol.md:
 /// trimmed, without leading `#`).
 function titleLine(text) {
@@ -453,6 +474,8 @@ if (typeof module === 'object' && module.exports) {
     toDom,
     renderNote,
     noteHeader,
+    linkButton,
+    markCopied,
     preview,
     rowText,
     leadingMentions,
@@ -526,6 +549,9 @@ if (typeof document !== 'undefined') {
     resize: new Set(),
     // Threads whose Waiting on you pill has already grown in, so a refresh doesn't replay it.
     reached: new Set(),
+    // Link buttons that just copied (`<id>` in the row, `<id> end` at the end of the open thread),
+    // with the timer that puts them back: a row drawn again meanwhile still says Copied.
+    copied: new Map(),
     growing: 0,
     lastOk: null,
     lastTry: 0,
@@ -860,6 +886,30 @@ if (typeof document !== 'undefined') {
     return noteHeader(document, nameOf(author), author !== you() && state.bots.has(author), label, timeEl(iso, format));
   }
 
+  /// The link button of thread `t` (none without a link: links off, or not a participant). The
+  /// page's only action: it copies the link the timeline gave, here, and writes nothing anywhere
+  /// else. Where the clipboard cannot be written, the link is shown to copy by hand.
+  function shareButton(t, end) {
+    if (!t.link) return null;
+    const key = t.id + (end ? ' end' : '');
+    const paint = () => {
+      const b = document.querySelector('[data-id="' + CSS.escape(t.id) + '"] .share' + (end ? '.end' : ':not(.end)'));
+      if (b) markCopied(b, end, state.copied.has(key));
+    };
+    return linkButton(document, end, state.copied.has(key), () => {
+      const write = navigator.clipboard ? navigator.clipboard.writeText(t.link) : Promise.reject();
+      write.then(
+        () => {
+          clearTimeout(state.copied.get(key));
+          state.copied.set(key, setTimeout(() => state.copied.delete(key) && paint(), 1500));
+          paint();
+          announce('Link copied');
+        },
+        () => window.prompt("Couldn't copy the link. Copy it from here:", t.link)
+      );
+    });
+  }
+
   /// A closed-up row's latest reply: avatar, name, time and two lines; the thread line runs on
   /// from it to your seat when the thread waits for you.
   function latest(n, pending) {
@@ -952,6 +1002,9 @@ if (typeof document !== 'undefined') {
     // Open, the first note is one note of the conversation: its time and context as the replies'.
     const label = first.via + (open && first.context ? ' in ' + first.context : '');
     const who = header(t.from, label, first.created_at, open ? noteTime : short);
+    // The link, before the time; its place kept, so the time never moves
+    const share = shareButton(t, false);
+    if (share) who.insertBefore(share, who.lastChild);
     msgBody.append(who);
     const shown = rowText(first.text, first.truncated, open);
     let textEl;
@@ -1023,6 +1076,10 @@ if (typeof document !== 'undefined') {
       }
       a.append(turn);
     }
+
+    // Open, the thread ends on its link, as words
+    const end = open && shareButton(t, true);
+    if (end) a.append(inColumn(end, false));
 
     a.onclick = (e) => {
       if (e.target.closest('.convo')) return;
@@ -1168,7 +1225,9 @@ if (typeof document !== 'undefined') {
     if (focusedRow && !focusedRow.isConnected) {
       const again = document.querySelector('[data-id="' + CSS.escape(focusedRow.dataset.id) + '"]');
       if (again) {
-        again.focus({ preventScroll: true });
+        // On its link button, if that had it
+        const share = focused.classList.contains('share') && again.querySelector(focused.classList.contains('end') ? '.share.end' : '.share:not(.end)');
+        (share || again).focus({ preventScroll: true });
       } else {
         const near = focusAfter([...feed.querySelectorAll('.card')], at);
         const next = near || feed;

@@ -4,7 +4,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const path = require('node:path');
-const { parseNote, parseInline, toDom, noteHeader, preview, rowText, leadingMentions, pickKey, askShown, focusAfter, togglesRow, rowKeydown, addedThreads, convoUpdates, rowState, short, noteTime, ago, absolute } = require(
+const { parseNote, parseInline, toDom, noteHeader, linkButton, markCopied, preview, rowText, leadingMentions, pickKey, askShown, focusAfter, togglesRow, rowKeydown, addedThreads, convoUpdates, rowState, short, noteTime, ago, absolute } = require(
   path.join(__dirname, '..', '..', 'src', 'web', 'app.js')
 );
 
@@ -28,7 +28,12 @@ function fakeDocument() {
       Object.defineProperty(n, bad, { set: refuse(bad), get: refuse(bad) });
     }
     n.insertAdjacentHTML = refuse('insertAdjacentHTML');
-    n.setAttribute = refuse('setAttribute');
+    // Attributes are kept, but none that runs code or loads anything.
+    n.attrs = {};
+    n.setAttribute = (name, value) => {
+      if (/^(on|src|href|style)/i.test(name)) refuse('setAttribute ' + name)();
+      n.attrs[name] = String(value);
+    };
     n.appendChild = (c) => {
       n._text = null;
       n.children.push(c);
@@ -398,6 +403,37 @@ check('a note by a bot says bot after the name, as text a screen reader reads', 
   // Anyone else: the header as before, with no tag.
   const other = noteHeader(fakeDocument(), 'Ana <b>', false, 'Claude Code', time);
   assert.equal(show(other), '<div.who><b>Ana &lt;b></b><span>via Claude Code</span><time>3m</time></div>');
+});
+
+check("a thread's link button: named, copies, and never opens or closes its row", () => {
+  const doc = fakeDocument();
+  let copies = 0;
+  const icon = linkButton(doc, false, false, () => copies++);
+  assert.equal(icon.tag, 'button');
+  assert.equal(icon.type, 'button');
+  assert.equal(icon.attrs['aria-label'], 'Copy link to this thread');
+  // In the row, an icon (drawn by the stylesheet), no words; copied, it says so.
+  assert.equal(show(icon), '<button.share></button>');
+  markCopied(icon, false, true);
+  assert.equal(show(icon), '<button.share copied>Copied</button>');
+  markCopied(icon, false, false);
+  assert.equal(show(icon), '<button.share></button>');
+  // At the end of an open thread, words.
+  const end = linkButton(doc, true, false, () => copies++);
+  assert.equal(show(end), '<button.share end>Copy link</button>');
+  assert.equal(show(linkButton(doc, true, true, () => {})), '<button.share end copied>Copied</button>');
+  // A click (Enter and Space on a button are clicks) copies and goes no further: the row's own
+  // click never hears it.
+  let stopped = 0;
+  for (const b of [icon, end]) b.onclick({ stopPropagation: () => stopped++ });
+  assert.equal(copies, 2);
+  assert.equal(stopped, 2);
+  // And its keys are not the row's: Enter and Space on it do not toggle the row.
+  const row = { tag: 'article' };
+  for (const key of ['Enter', ' ']) assert.equal(togglesRow({ key, target: icon }, row), false, key);
+  let toggled = 0;
+  rowKeydown(row, () => toggled++)({ key: 'Enter', target: icon, preventDefault() {} });
+  assert.equal(toggled, 0);
 });
 
 check('a row asked open waits closed up for its conversation, so it changes height once', () => {

@@ -520,6 +520,47 @@ async fn the_timeline_is_passed_on_with_the_token_and_changes_nothing() {
     );
 }
 
+/// The page copies a thread's link from the timeline (docs/web.md): `link` comes through, to a
+/// participant, and not when links are off.
+#[tokio::test]
+async fn a_threads_link_is_passed_on_to_the_page() {
+    let s = setup().await;
+    let send = |text: &str| {
+        Request::builder()
+            .method("POST")
+            .uri("/api/send")
+            .header("authorization", format!("Bearer {}", s.bob))
+            .header("relevo-mentions", "1")
+            .header("content-type", "application/json")
+            .body(Body::from(json!({ "text": text }).to_string()))
+            .unwrap()
+    };
+    let key = ("relevo-web-key", s.key.as_str());
+
+    // Links off: no link, so the page draws no button.
+    let res = api::router(s.app.clone())
+        .oneshot(send("@ana off"))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let (_, _, body) = ask(&s.web, "GET", "/api/timeline?tab=threads", &[key]).await;
+    assert!(json(&body)["threads"][0].get("link").is_none());
+
+    s.app.links_on("https://relevo.example");
+    let res = api::router(s.app.clone())
+        .oneshot(send("@ana on"))
+        .await
+        .unwrap();
+    let sent = json(&res.into_body().collect().await.unwrap().to_bytes());
+    let link = sent["link"].as_str().unwrap().to_string();
+    assert!(link.starts_with("https://relevo.example/s/"), "{link}");
+    let (status, _, body) = ask(&s.web, "GET", "/api/timeline?tab=threads", &[key]).await;
+    assert_eq!(status, StatusCode::OK);
+    let v = json(&body);
+    assert_eq!(v["threads"][0]["link"], link.as_str());
+    assert_eq!(v["threads"][0]["first_note"]["text"], "@ana on");
+}
+
 #[tokio::test]
 async fn an_unreachable_team_server_is_a_502_the_page_understands() {
     // A port nothing listens on.
