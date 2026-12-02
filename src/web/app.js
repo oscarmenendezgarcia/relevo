@@ -801,6 +801,7 @@ if (typeof document !== 'undefined') {
     state.team = team || null;
     state.loading = true;
     state.failed = state.slow = false;
+    $('feed').classList.add('stale');
     renderTabs();
     renderFilters();
     refresh();
@@ -1176,8 +1177,12 @@ if (typeof document !== 'undefined') {
   function renderFilters() {
     const v = state.data;
     const nav = $('filters');
-    nav.hidden = state.tab !== 'threads' || !v;
-    if (nav.hidden) return;
+    // They come and go with their tab's rows, not before, so the rows shown meanwhile do not move;
+    // leaving For you, they dim with its rows.
+    const off = state.tab !== 'threads' || !v;
+    if (!state.loading || state.failed) nav.hidden = off;
+    nav.classList.toggle('stale', off && !nav.hidden);
+    if (off || nav.hidden) return;
     const sig = JSON.stringify([v.teams, v.counts, state.show, state.team]);
     if (sig === nav.sig) return;
     nav.sig = sig;
@@ -1215,6 +1220,8 @@ if (typeof document !== 'undefined') {
   function render(fresh) {
     renderTabs();
     renderFilters();
+    // Another view is on its way: the rows of this one dim (after a moment) until it comes.
+    $('feed').classList.toggle('stale', state.loading && !state.failed);
     if (state.loading && state.failed) {
       // Not the old view's rows under the new one's name.
       $('feed').replaceChildren();

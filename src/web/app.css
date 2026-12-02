@@ -205,11 +205,13 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
 /* Motion, minimal: a row the person opens waits closed up for its conversation (it dims if that
    takes over 300 ms), then grows to its new height once (the script animates the height; this
    clips what does not fit meanwhile) as the conversation fades in; a card new or grown on a
-   refresh gets a tint that fades out. */
+   refresh gets a tint that fades out; while another tab or filter loads, the rows shown dim. */
 .card.sizing { overflow: clip; }
 .card.busy { cursor: progress; }
 .card.busy > * { animation: dim 150ms ease-out 300ms both; }
 @keyframes dim { to { opacity: .5; } }
+#feed, #filters { transition: opacity 150ms ease-out; }
+#feed.stale, #filters.stale { opacity: .5; transition-delay: 150ms; }
 .card.open .convo.opening { animation: open 150ms ease-out; }
 @keyframes open { from { opacity: 0; transform: translateY(4px); } }
 .card.fresh { animation: tint 1s ease-out; }
