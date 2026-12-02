@@ -404,15 +404,18 @@ check('a row asked open waits closed up for its conversation, so it changes heig
   const replies = { notes: 3, first_note: { truncated: false } };
   const cut = { notes: 1, first_note: { truncated: true } };
   const whole = { notes: 1, first_note: { truncated: false } };
-  for (const t of [replies, cut, whole]) assert.equal(rowState(t, false, false, false), 'collapsed');
+  for (const t of [replies, cut, whole]) assert.equal(rowState(t, false, false, false, true), 'collapsed');
   // Replies, or a first note cut by the server: busy until the conversation comes.
-  assert.equal(rowState(replies, true, false, false), 'busy');
-  assert.equal(rowState(cut, true, false, false), 'busy');
-  assert.equal(rowState(replies, true, true, false), 'open');
+  assert.equal(rowState(replies, true, false, false, true), 'busy');
+  assert.equal(rowState(cut, true, false, false, true), 'busy');
+  assert.equal(rowState(replies, true, true, false, true), 'open');
   // A failure opens it, to say so and offer to try again; it stays open while that runs.
-  assert.equal(rowState(replies, true, false, true), 'open');
+  assert.equal(rowState(replies, true, false, true, true), 'open');
   // A note shown whole needs nothing more: it opens at once.
-  assert.equal(rowState(whole, true, false, false), 'open');
+  assert.equal(rowState(whole, true, false, false, true), 'open');
+  // Already shown open (a whole note that got a reply on a refresh): it stays open while the
+  // conversation loads, never closes up again.
+  assert.equal(rowState(replies, true, false, false, false), 'open');
 });
 
 Promise.all(pending).then(

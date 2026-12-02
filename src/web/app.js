@@ -405,13 +405,14 @@ function convoUpdates(convos, open, threads) {
   };
 }
 
-/// How a row shows. Not `asked` open: `collapsed`, closed up. Asked open: `open`, unless it needs
-/// its conversation (it has replies, or its first note was cut) and that is not `loaded` yet, nor
-/// `failed`: then it is `busy`, closed up still, so that it changes height once, when it comes.
-function rowState(t, asked, loaded, failed) {
+/// How a row shows. Not `asked` open: `collapsed`, closed up. Asked open: `open`, unless the person
+/// has just asked (`waits`: not shown open since) and it needs its conversation (it has replies, or
+/// its first note was cut), not `loaded` yet nor `failed`: then it is `busy`, closed up still, so
+/// that it changes height once, when it comes. A row already open stays open meanwhile.
+function rowState(t, asked, loaded, failed, waits) {
   if (!asked) return 'collapsed';
   const needs = t.notes > 1 || Boolean(t.first_note && t.first_note.truncated);
-  return needs && !loaded && !failed ? 'busy' : 'open';
+  return waits && needs && !loaded && !failed ? 'busy' : 'open';
 }
 
 /// One @mention at the start of a note (a handle, maybe with a context), and what separates it
@@ -518,6 +519,7 @@ if (typeof document !== 'undefined') {
     convos: new Map(),
     convoLoading: new Set(),
     convoFailed: new Set(),
+    convoAgain: new Set(),
     opening: null,
     // Rows the person opened or closed: when drawn again, their height goes from what it was to
     // what it is now. Kept while the row waits for its conversation.
@@ -774,7 +776,12 @@ if (typeof document !== 'undefined') {
   }
 
   async function loadConvo(id) {
-    if (state.convoLoading.has(id)) return;
+    // Asked again while it loads (a refresh saw a new note): read it again once this answers, so
+    // it ends on the reply the row shows as the latest.
+    if (state.convoLoading.has(id)) {
+      state.convoAgain.add(id);
+      return;
+    }
     state.convoLoading.add(id);
     try {
       const t = await api('/api/timeline/threads/' + encodeURIComponent(id));
@@ -790,6 +797,7 @@ if (typeof document !== 'undefined') {
     } finally {
       state.convoLoading.delete(id);
     }
+    if (state.convoAgain.delete(id)) return loadConvo(id);
     if (state.open.has(id) && !state.loading) renderFeed();
   }
 
@@ -801,7 +809,7 @@ if (typeof document !== 'undefined') {
     state.team = team || null;
     state.loading = true;
     state.failed = state.slow = false;
-    $('feed').classList.add('stale');
+    if (!state.keyBad) $('feed').classList.add('stale');
     renderTabs();
     renderFilters();
     refresh();
@@ -917,7 +925,7 @@ if (typeof document !== 'undefined') {
 
   function row(t) {
     const asked = state.open.has(t.id);
-    const shows = rowState(t, asked, state.convos.has(t.id), state.convoFailed.has(t.id));
+    const shows = rowState(t, asked, state.convos.has(t.id), state.convoFailed.has(t.id), state.resize.has(t.id));
     const open = shows === 'open';
     const full = open ? state.convos.get(t.id) : null;
     const first = (full && full.notes && full.notes[0]) ? full.notes[0] : t.first_note;
@@ -927,7 +935,7 @@ if (typeof document !== 'undefined') {
     a.setAttribute('role', 'button');
     a.setAttribute('tabindex', '0');
     a.setAttribute('aria-expanded', String(asked));
-    if (asked) a.setAttribute('aria-controls', 'convo-' + t.id);
+    if (asked && t.notes > 1) a.setAttribute('aria-controls', 'convo-' + t.id);
     if (shows === 'busy') a.setAttribute('aria-busy', 'true');
 
     // Opener message
@@ -1032,6 +1040,8 @@ if (typeof document !== 'undefined') {
     else {
       state.open.add(id);
       state.opening = id;
+      // A failure before is not this time's: it waits closed up for the answer again
+      state.convoFailed.delete(id);
       const t = [...state.threads, ...state.needs].find((t) => t.id === id);
       const needsFull = !t || t.notes > 1 || (t.first_note && t.first_note.truncated);
       if (needsFull && !state.convos.has(id)) loadConvo(id);
@@ -1080,8 +1090,12 @@ if (typeof document !== 'undefined') {
   const EASE_OUT = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim() || 'ease-out';
 
   /// A row the person opened or closed goes from the height it had (where it is, if it was still
-  /// moving) to its new one: opening 240 ms, closing faster. Its content is clipped meanwhile.
-  function resize(r, from) {
+  /// moving) to its new one: opening 240 ms, closing faster. Its content is clipped meanwhile. One
+  /// that waited dimmed (`dim`, its opacity) comes back to full in 150 ms, not in one step.
+  function resize(r, from, dim) {
+    if (dim < 1 && !r.classList.contains('busy')) {
+      r.querySelectorAll(':scope > :not(.convo)').forEach((c) => c.animate({ opacity: [dim, 1] }, { duration: 150, easing: EASE_OUT }));
+    }
     const to = r.getBoundingClientRect().height;
     if (from === to || calm.matches) return;
     r.classList.add('sizing');
@@ -1107,10 +1121,13 @@ if (typeof document !== 'undefined') {
         if (was && was.sig === sig) return was;
         const r = row(t);
         r.sig = sig;
-        if (was && state.resize.has(t.id)) {
-          heights.set(r, was.getBoundingClientRect().height);
-          // Done once it shows what was asked; kept while it waits for its conversation.
-          if (rowState(t, state.open.has(t.id), state.convos.has(t.id), false) !== 'busy') state.resize.delete(t.id);
+        // Not on a refresh: only what the person does moves a row.
+        if (was && state.resize.has(t.id) && !fresh) {
+          const dim = was.classList.contains('busy') ? Number(getComputedStyle(was.firstElementChild).opacity) : 1;
+          heights.set(r, [was.getBoundingClientRect().height, dim]);
+          // Done once it shows what was asked (or that it failed); kept while it waits.
+          const failed = state.convoFailed.has(t.id) && !state.convoLoading.has(t.id);
+          if (rowState(t, state.open.has(t.id), state.convos.has(t.id), failed, true) !== 'busy') state.resize.delete(t.id);
         }
         if (fresh && fresh.has(t.id)) r.classList.add('fresh');
         return r;
@@ -1145,7 +1162,7 @@ if (typeof document !== 'undefined') {
       return s;
     });
     place(feed, sections);
-    heights.forEach((from, r) => resize(r, from));
+    heights.forEach(([from, dim], r) => resize(r, from, dim));
     // The row that had focus, if it was drawn again; else the row that took its place, or the one
     // before it, or the feed: focus never falls to the page body.
     if (focusedRow && !focusedRow.isConnected) {
