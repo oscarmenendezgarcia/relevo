@@ -12,14 +12,14 @@
 }
 :root {
   color-scheme: dark light;
-  --bg: #0b0c0f; --text: #e7e9ee; --faint: #7f8896; --soft: #14161b; --mention: #a9bcff;
+  --bg: #0b0c0f; --text: #e7e9ee; --body: #b9bec8; --faint: #7f8896; --soft: #14161b; --mention: #a9bcff;
   --bot: #9794ff;
   --thread-line: color-mix(in srgb, var(--faint) 35%, transparent);
   --sans: "Geist", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 }
 @media (prefers-color-scheme: light) {
-  :root { --bg: #ffffff; --text: #15161a; --faint: #616a78; --soft: #f5f6f8; --mention: #3b55d9; --bot: #5b4fd8; }
+  :root { --bg: #ffffff; --text: #15161a; --body: #4a5160; --faint: #616a78; --soft: #f5f6f8; --mention: #3b55d9; --bot: #5b4fd8; }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
@@ -76,16 +76,17 @@ header svg { width: 24px; height: 24px; display: block; flex: none; }
 .text { color: var(--text); margin-top: 2px; }
 
 /* Where a reply would go, the seat of relevo web's "Waiting on you", empty: an eye in a dotted
-   ring, the word for it in its name's place, and when the page was made. 13px: with the ring's -1px
-   margin, the line stops 4px short of it, as at every avatar */
+   ring, the word for it in its name's place, a step above the faint text so it is found, and when
+   the page was made. 13px: with the ring's -1px margin, the line stops 4px short of it, as at
+   every avatar. Two runs of text, not a name and a pill: they share a baseline, not a centre */
 .msg.end { margin-top: 13px; }
 .av.seat {
   width: 30px; height: 30px; margin: -1px; background: transparent; color: var(--faint);
   border: 2px dotted currentColor;
 }
 .av.seat svg { width: 14px; height: 14px; display: block; }
-.end .msg-body { margin: 0; min-height: 28px; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: 7px; font-size: 13px; color: var(--faint); }
-.end .msg-body b { font-size: 15px; font-weight: 600; }
+.end .msg-body { margin: 0; min-height: 28px; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: 7px; row-gap: 2px; font-size: 13px; color: var(--faint); }
+.end .msg-body b { font-size: 15px; font-weight: 600; color: var(--body); }
 
 /* Note text, as src/share.rs renders it: the rules of relevo web */
 .md p { margin: 0 0 6px; }
@@ -98,7 +99,7 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
 .md pre code { padding: 0; }
 .mention { color: var(--mention); }
 
-/* A link that does not work: the header, and two lines where the thread would be */
-.gone { text-align: center; margin-top: 96px; }
+/* A link that does not work: the header, and two lines where the thread would be, on its edge */
+.gone { margin-top: 64px; }
 .gone h1 { font-size: 17px; font-weight: 600; margin: 0 0 4px; text-wrap: balance; }
 .gone p { margin: 0; font-size: 13px; color: var(--faint); }

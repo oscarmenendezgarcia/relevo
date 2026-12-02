@@ -202,6 +202,12 @@ async fn the_page_shows_the_thread_escaped_with_strict_headers() {
     );
     assert!(body.contains("<b title=\"CARL\">CARL</b><span class=\"bot\">bot</span>"));
     assert!(body.contains("datetime=\"2026-11-08T10:41:00Z\""));
+    // Each time's full date in a tooltip, the hour-only ones too.
+    assert_eq!(
+        body.matches("title=\"Sunday 8 November 2026, ").count(),
+        3,
+        "{body}"
+    );
     assert!(body.contains(">8 Nov, "));
     assert_eq!(body.matches("Read-only").count(), 1, "{body}");
     assert!(body.contains("<b>Read-only</b> <span>Current as of 8 Nov, "));
@@ -259,6 +265,31 @@ async fn the_page_shows_nothing_else_and_changes_nothing() {
             .contains("<span class=\"people\">ANA and BOB</span>")
     );
     assert!(!page.body.contains("CARL") && !page.body.contains("DAVE"));
+}
+
+#[tokio::test]
+async fn past_three_people_two_and_how_many_more_with_the_rest_in_a_tooltip() {
+    let t = team(true);
+    {
+        let conn = t.app.db();
+        db::invite(&conn, "eve", "Eve \"<i>\"", None, "laptop", T0).unwrap();
+    }
+    let sent = t
+        .send(
+            "ana",
+            json!({ "text": "@bob @carl @dave @eve the plan for Friday" }),
+        )
+        .await;
+    let page = t.open(sent["link"].as_str().unwrap()).await;
+    assert!(
+        page.body.contains(
+            "<span class=\"people\" title=\"ANA, BOB, DAVE, Eve &quot;&lt;i&gt;&quot; and a bot\">\
+             ANA, BOB and 3 more</span>"
+        ),
+        "{}",
+        page.body
+    );
+    assert!(!page.body.contains("<i>"));
 }
 
 #[tokio::test]

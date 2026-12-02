@@ -255,8 +255,9 @@ fn shown_text(text: &str) -> &str {
 }
 
 /// A note without the heading mark of its first line (`# Relevo 0.5.0`, as release notes once
-/// began), as the thread's title leaves it out: `#` to `######` and the spaces after them. A `#`
-/// that starts a word (`#431`) is no heading, and stays.
+/// began): `#` to `######`, after at most three spaces, followed by a space, a tab or the end of
+/// the line, and the spaces after it. A `#` that starts a word (`#431`) is no heading, and stays;
+/// so does a mark that keeps what follows from opening a list or a fenced block (`# - a`).
 fn without_heading(text: &str) -> std::borrow::Cow<'_, str> {
     let mut start = 0;
     for line in text.split_inclusive('\n') {
@@ -272,6 +273,11 @@ fn without_heading(text: &str) -> std::borrow::Cow<'_, str> {
             break;
         }
         let kept = after.trim_start_matches([' ', '\t']);
+        // Kept when what follows would open a list or a fenced block: the note would change shape.
+        let line = kept.trim_end_matches(['\n', '\r']);
+        if render::fence(line).is_some() || render::item(line).is_some() {
+            break;
+        }
         let cut = start + indent + marks + (after.len() - kept.len());
         return format!("{}{}", &text[..start], &text[cut..]).into();
     }
@@ -407,8 +413,8 @@ fn thread_page(t: &Shown, now: i64) -> Response {
 }
 
 /// Who takes part, in words, short enough for a phone: up to three, "Oscar Menéndez, Pedro Gil
-/// and a bot" (bots counted, not named); past that, the first two people "and 4 more", with
-/// everyone's names for a tooltip. The release notes' author (the server itself) is not named:
+/// and a bot" (bots counted, not named); past that, the first two people "and 4 more", with the
+/// whole line for a tooltip. The release notes' author (the server itself) is not named:
 /// the mark beside it says Relevo already.
 fn people_line(people: &[Person]) -> (String, Option<String>) {
     let people: Vec<&Person> = people.iter().filter(|p| !p.system).collect();
@@ -423,19 +429,17 @@ fn people_line(people: &[Person]) -> (String, Option<String>) {
         1 => parts.push("a bot".into()),
         n => parts.push(format!("{n} bots")),
     }
-    let mut all = None;
-    if parts.len() > 3 {
-        parts = humans[..2].iter().map(|s| s.to_string()).collect();
-        parts.push(format!("{} more", people.len() - 2));
-        let names: Vec<&str> = people.iter().map(|p| p.name.as_str()).collect();
-        all = Some(names.join(", "));
-    }
-    let line = match parts.split_last() {
+    let and = |parts: &[String]| match parts.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
         None => String::new(),
     };
-    (line, all)
+    if parts.len() > 3 {
+        let mut short: Vec<String> = humans[..2].iter().map(|s| s.to_string()).collect();
+        short.push(format!("{} more", people.len() - 2));
+        return (and(&short), Some(and(&parts)));
+    }
+    (and(&parts), None)
 }
 
 /// The colour of a handle's avatar, as `relevo web` picks it (`c0` to `c7`).
@@ -963,7 +967,7 @@ mod tests {
             .collect();
         assert_eq!(
             line(&many),
-            ("A, B and 2 more".into(), Some("A, B, C, Bot".into()))
+            ("A, B and 2 more".into(), Some("A, B, C and a bot".into()))
         );
         let bots: Vec<Person> = ["A", "B", "C", "D"].map(|n| person(n, true)).into();
         assert_eq!(line(&bots), ("4 bots".into(), None));
@@ -981,8 +985,18 @@ mod tests {
         );
         assert_eq!(without_heading("\n  ### Plan\nb"), "\nPlan\nb");
         assert_eq!(without_heading("#\nb"), "\nb");
-        // Not a heading: a word that starts with #, seven marks, or a later line.
-        for text in ["#431 is open", "####### x", "a\n# b", "    # code", ""] {
+        assert_eq!(without_heading("#\tTabbed"), "Tabbed");
+        // Not a heading: a word that starts with #, seven marks, or a later line; and a mark
+        // whose line would open a list or a fenced block without it.
+        for text in [
+            "#431 is open",
+            "####### x",
+            "a\n# b",
+            "    # code",
+            "",
+            "# - a\n- b",
+            "## ```\ncode\n```",
+        ] {
             assert_eq!(without_heading(text), text);
         }
     }
