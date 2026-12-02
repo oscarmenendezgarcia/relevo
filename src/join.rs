@@ -17,13 +17,12 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
-use base64::Engine;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::db::{self, Invite};
 use crate::error::ApiError;
+use crate::page::{self, csp_hash, escape};
 use crate::{App, dist, lock};
 
 /// Tries at codes that do not exist one address may make in `FAILURE_WINDOW_SECS`, and all
@@ -54,11 +53,11 @@ pub fn routes() -> Router<Arc<App>> {
 }
 
 /// The client's address, as `serve` gives it; none through the router alone (tests).
-type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
+pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 
 /// What failures count against: the client's IP address, or its /64 for IPv6 (one host may have
 /// a whole one). Requests that came with no address count as one.
-fn address(peer: &Peer) -> IpAddr {
+pub(crate) fn address(peer: &Peer) -> IpAddr {
     match peer.as_ref() {
         Some(Extension(ConnectInfo(a))) => one_host(a.ip()),
         None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
@@ -78,9 +77,11 @@ pub(crate) fn one_host(ip: IpAddr) -> IpAddr {
 }
 
 /// The tries at codes that do not exist in the window, in memory only. Each request does a
-/// constant amount of work on average: tries leave from the front of `queue` as they age.
-#[derive(Default)]
+/// constant amount of work on average: tries leave from the front of `queue` as they age. The
+/// invitations have one, and thread links (`crate::share`) another.
 pub(crate) struct Tries {
+    /// What is tried, for the log: "invitation codes".
+    what: &'static str,
     /// Each try in the window, oldest first, with the address (see `address`) that made it.
     queue: VecDeque<(i64, IpAddr)>,
     /// How many of those each address made; an address with none is not in it.
@@ -91,10 +92,19 @@ pub(crate) struct Tries {
 }
 
 impl Tries {
-    /// Counts a try from `addr` at `now`, or refuses it when that address, or everyone, made
-    /// too many. Returns the time it is counted at: never before the newest one, so the queue
-    /// stays in order when requests race or the clock steps back.
-    fn start(&mut self, addr: IpAddr, now: i64) -> Result<i64, Refusal> {
+    pub(crate) fn new(what: &'static str) -> Self {
+        Tries {
+            what,
+            queue: VecDeque::new(),
+            by_address: HashMap::new(),
+            warned_at: None,
+        }
+    }
+
+    /// Counts a try from `addr` at `now`, or refuses it (`None`) when that address, or everyone,
+    /// made too many. Returns the time it is counted at: never before the newest one, so the
+    /// queue stays in order when requests race or the clock steps back.
+    pub(crate) fn start(&mut self, addr: IpAddr, now: i64) -> Option<i64> {
         let since = now - FAILURE_WINDOW_SECS;
         while let Some(&(at, old)) = self.queue.front()
             && at <= since
@@ -111,17 +121,18 @@ impl Tries {
                 .is_some_and(|(at, all)| at > since && (all || !full))
             {
                 tracing::warn!(
-                    "{all} tries at invitation codes that do not exist in an hour, from {} \
-                     addresses: those that made one{} are refused for a while",
+                    "{all} tries at {} that do not exist in an hour, from {} addresses: those \
+                     that made one{} are refused for a while",
+                    self.what,
                     self.by_address.len(),
                     if full { ", and now every address," } else { "" }
                 );
                 self.warned_at = Some((now, full));
             }
-            return Err(Refusal::Limited);
+            return None;
         }
         if mine >= MAX_FAILURES {
-            return Err(Refusal::Limited);
+            return None;
         }
         let at = self
             .queue
@@ -129,11 +140,11 @@ impl Tries {
             .map_or(now, |&(newest, _)| newest.max(now));
         self.queue.push_back((at, addr));
         *self.by_address.entry(addr).or_default() += 1;
-        Ok(at)
+        Some(at)
     }
 
     /// Takes back the try `addr` started at `at`, if it is still in the window.
-    fn forget(&mut self, addr: IpAddr, at: i64) {
+    pub(crate) fn forget(&mut self, addr: IpAddr, at: i64) {
         // Started a moment ago: it is at the back, behind only the tries made since.
         if let Some(i) = self.queue.iter().rposition(|&try_| try_ == (at, addr)) {
             self.queue.remove(i);
@@ -162,7 +173,9 @@ struct Try<'a> {
 
 /// Starts a try from `addr`, or refuses it when that address, or everyone, made too many.
 fn start(app: &App, addr: IpAddr, now: i64) -> Result<Try<'_>, Refusal> {
-    let at = lock(&app.join_tries).start(addr, now)?;
+    let at = lock(&app.join_tries)
+        .start(addr, now)
+        .ok_or(Refusal::Limited)?;
     Ok(Try { app, addr, at })
 }
 
@@ -444,24 +457,6 @@ async fn binary(
     dist::send(dir, &file.name).await
 }
 
-/// `text` for HTML.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
-}
-
-/// The CSP source of an inline style or script.
-fn csp_hash(text: &str) -> String {
-    let sum = Sha256::digest(text.as_bytes());
-    format!(
-        "'sha256-{}'",
-        base64::engine::general_purpose::STANDARD.encode(sum)
-    )
-}
-
 /// A whole page, with `main` inside: nothing in it loads or runs but its own style and script.
 fn html(status: StatusCode, title: &str, main: &str) -> Response {
     let csp = format!(
@@ -473,29 +468,13 @@ fn html(status: StatusCode, title: &str, main: &str) -> Response {
     let page = format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"robots\" content=\"noindex\">\n\
+         <meta name=\"referrer\" content=\"no-referrer\">\n<meta name=\"robots\" content=\"noindex, nofollow\">\n\
          <title>{title}</title>\n<style>{STYLE}</style>\n</head>\n<body>\n<main>\n\
          <header>{MARK}<span>relevo</span></header>\n{main}</main>\n<script>{SCRIPT}</script>\n\
          </body>\n</html>\n",
         title = escape(title),
     );
-    (
-        status,
-        [
-            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_string()),
-            (header::CONTENT_SECURITY_POLICY, csp),
-            (header::CACHE_CONTROL, "no-store".to_string()),
-            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
-            (header::REFERRER_POLICY, "no-referrer".to_string()),
-            (header::X_FRAME_OPTIONS, "DENY".to_string()),
-            (
-                header::HeaderName::from_static("x-robots-tag"),
-                "noindex".to_string(),
-            ),
-        ],
-        page,
-    )
-        .into_response()
+    page::html(status, csp, page)
 }
 
 /// "23 h", or "40 min" in the last hour.
@@ -647,21 +626,21 @@ mod tests {
 
     #[test]
     fn tries_age_out_of_the_window_and_counts_stay_in_step() {
-        let mut t = Tries::default();
+        let mut t = Tries::new("invitation codes");
         for _ in 0..MAX_FAILURES {
-            assert!(t.start(ip(1), 100).is_ok());
+            assert!(t.start(ip(1), 100).is_some());
         }
-        assert!(t.start(ip(1), 100).is_err());
+        assert!(t.start(ip(1), 100).is_none());
         // One taken back (its code existed): one more try.
         t.forget(ip(1), 100);
-        assert!(t.start(ip(1), 101).is_ok());
-        assert!(t.start(ip(1), 101).is_err());
+        assert!(t.start(ip(1), 101).is_some());
+        assert!(t.start(ip(1), 101).is_none());
         // An hour after the first ones, they leave; the one at 101 is still in.
-        assert!(t.start(ip(1), 100 + FAILURE_WINDOW_SECS).is_ok());
+        assert!(t.start(ip(1), 100 + FAILURE_WINDOW_SECS).is_some());
         assert_eq!(t.queue.len(), 2);
         assert_eq!(t.by_address[&ip(1)], 2);
         // Once all are old, the address is gone from both.
-        assert!(t.start(ip(2), 101 + 2 * FAILURE_WINDOW_SECS).is_ok());
+        assert!(t.start(ip(2), 101 + 2 * FAILURE_WINDOW_SECS).is_some());
         assert_eq!(t.queue.len(), 1);
         assert_eq!(t.by_address.len(), 1);
         // A try that already left the window is not taken back twice.
@@ -671,27 +650,27 @@ mod tests {
 
     #[test]
     fn a_clock_that_steps_back_keeps_the_queue_in_order() {
-        let mut t = Tries::default();
-        assert_eq!(t.start(ip(1), 200).ok(), Some(200));
+        let mut t = Tries::new("invitation codes");
+        assert_eq!(t.start(ip(1), 200), Some(200));
         // The clock stepped back: the try counts as at the newest time, so it leaves with it.
-        assert_eq!(t.start(ip(2), 100).ok(), Some(200));
+        assert_eq!(t.start(ip(2), 100), Some(200));
         t.forget(ip(2), 200);
         assert_eq!((t.queue.len(), t.by_address.len()), (1, 1));
-        assert!(t.start(ip(3), 200 + FAILURE_WINDOW_SECS).is_ok());
+        assert!(t.start(ip(3), 200 + FAILURE_WINDOW_SECS).is_some());
         assert_eq!((t.queue.len(), t.by_address.len()), (1, 1));
     }
 
     #[test]
     fn past_the_ceiling_the_address_cap_counts_fresh_addresses() {
-        let mut t = Tries::default();
+        let mut t = Tries::new("invitation codes");
         for i in 0..MAX_ADDRESSES as u32 {
-            assert!(t.start(ip(i), 0).is_ok());
+            assert!(t.start(ip(i), 0).is_some());
         }
         // Full: a new address is refused, and nothing is added.
-        assert!(t.start(ip(u32::MAX >> 8), 1).is_err());
+        assert!(t.start(ip(u32::MAX >> 8), 1).is_none());
         assert_eq!(t.by_address.len(), MAX_ADDRESSES);
         // An hour later every one has left: a new address gets its try.
-        assert!(t.start(ip(u32::MAX >> 8), FAILURE_WINDOW_SECS).is_ok());
+        assert!(t.start(ip(u32::MAX >> 8), FAILURE_WINDOW_SECS).is_some());
         assert_eq!((t.queue.len(), t.by_address.len()), (1, 1));
     }
 

@@ -79,11 +79,25 @@ pub fn of(conn: &Connection, app: &App, thread: &str) -> Result<Option<String>, 
 /// secret's 22 characters.
 fn secret_of(link: &str) -> Option<Vec<u8>> {
     let link = link.trim();
-    let secret = link.rsplit_once("/s/").map_or(link, |(_, s)| s);
+    decode(link.rsplit_once("/s/").map_or(link, |(_, s)| s))
+}
+
+/// A secret as a link shows it (22 characters of base64url), as its 16 bytes.
+pub(crate) fn decode(secret: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD
         .decode(secret)
         .ok()
         .filter(|s| s.len() == SECRET_BYTES)
+}
+
+/// The thread whose link has `secret`, found by its hash (so no secret is compared byte by byte).
+pub(crate) fn thread_of(conn: &Connection, secret: &[u8]) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT id FROM threads WHERE link_hash = ?1",
+        [hash(secret)],
+        |r| r.get(0),
+    )
+    .optional()
 }
 
 #[derive(Deserialize)]
@@ -114,14 +128,8 @@ pub async fn read(
     let req: ReadRequest = serde_json::from_slice(&body)
         .map_err(|_| ApiError::bad_request("the body must be {\"link\": \"…\"}"))?;
     let conn = app.db();
-    let thread: Option<String> = match secret_of(&req.link) {
-        Some(secret) => conn
-            .query_row(
-                "SELECT id FROM threads WHERE link_hash = ?1",
-                [hash(&secret)],
-                |r| r.get(0),
-            )
-            .optional()?,
+    let thread = match secret_of(&req.link) {
+        Some(secret) => thread_of(&conn, &secret)?,
         None => None,
     };
     let unknown = || {

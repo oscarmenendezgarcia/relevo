@@ -16,6 +16,7 @@ pub mod join;
 pub mod link;
 pub mod mcp;
 pub mod mention;
+pub mod page;
 pub mod release;
 pub mod render;
 pub mod serve;
@@ -93,7 +94,7 @@ impl App {
             dist,
             news: Mutex::new(HashMap::new()),
             waits: Mutex::new(HashMap::new()),
-            join_tries: Mutex::default(),
+            join_tries: Mutex::new(join::Tries::new("invitation codes")),
             links: OnceLock::new(),
         })
     }
