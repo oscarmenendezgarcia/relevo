@@ -65,11 +65,22 @@ impl Team {
 
     /// The page at `path`, asked from `peer`.
     async fn open_as(&self, method: &str, path: &str, peer: &str) -> Page {
-        let mut req = Request::builder()
-            .method(method)
-            .uri(path)
-            .body(Body::empty())
-            .unwrap();
+        self.open_through(method, path, peer, None).await
+    }
+
+    /// The page at `path`, asked from `peer` with `X-Forwarded-For: forwarded`.
+    async fn open_through(
+        &self,
+        method: &str,
+        path: &str,
+        peer: &str,
+        forwarded: Option<&str>,
+    ) -> Page {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(forwarded) = forwarded {
+            req = req.header("x-forwarded-for", forwarded);
+        }
+        let mut req = req.body(Body::empty()).unwrap();
         req.extensions_mut()
             .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
         let res = api::router(self.app.clone()).oneshot(req).await.unwrap();
@@ -377,6 +388,104 @@ async fn ten_failures_refuse_the_address_for_an_hour_and_no_one_else() {
     // An hour later, the address may try again.
     t.app.clock.advance(3600);
     assert_eq!(t.open(&link).await.status, StatusCode::OK);
+}
+
+/// Behind a proxy on this machine, every request comes from loopback: the client is the address
+/// the proxy wrote last in `X-Forwarded-For`. From anywhere else the header is not read.
+#[tokio::test]
+async fn behind_a_proxy_on_loopback_each_visitor_counts_on_its_own() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let bad = |i: usize| format!("/s/AAAAAAAAAAAAAAAAAAAAA{i}");
+    let open = |path: String, peer: &'static str, forwarded: Option<&'static str>| {
+        let t = &t;
+        async move { t.open_through("GET", &path, peer, forwarded).await.status }
+    };
+    // A visitor behind the proxy fails 10 times, through IPv4 and IPv6 loopback alike; what they
+    // wrote themselves stays to the left of the proxy's entry, and changes nothing.
+    for i in 0..10 {
+        let (peer, forwarded) = if i % 2 == 0 {
+            ("127.0.0.1:1", "203.0.113.7")
+        } else {
+            ("[::1]:1", "198.51.100.99, 203.0.113.7")
+        };
+        assert_eq!(
+            open(bad(i), peer, Some(forwarded)).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        open(path(&link), "127.0.0.1:1", Some("203.0.113.7")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    // Another visitor through the same proxy is not refused; nor is loopback with no header.
+    assert_eq!(
+        open(path(&link), "127.0.0.1:1", Some("203.0.113.8")).await,
+        StatusCode::OK
+    );
+    assert_eq!(open(path(&link), "127.0.0.1:1", None).await, StatusCode::OK);
+    // An IPv6 visitor counts by its /64: a neighbour in it shares the refusal.
+    for i in 0..10 {
+        let forwarded = Some("2001:db8:1:2::1");
+        assert_eq!(
+            open(bad(i), "127.0.0.1:1", forwarded).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        open(path(&link), "[::1]:1", Some("[2001:db8:1:2::ffff]:443")).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        open(path(&link), "[::1]:1", Some("2001:db8:1:3::1")).await,
+        StatusCode::OK
+    );
+    // A header that names no address counts as loopback itself, which shares one count.
+    for i in 0..10 {
+        let forwarded = ["unknown", "203.0.113.9, nope", ""][i % 3];
+        assert_eq!(
+            open(bad(i), "127.0.0.1:1", Some(forwarded)).await,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        open(path(&link), "127.0.0.1:1", None).await,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    assert_eq!(
+        open(path(&link), "127.0.0.1:1", Some("203.0.113.8")).await,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn from_another_address_a_forwarded_header_is_ignored() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    // Someone reaching the server directly names a new address with every try: still one.
+    for i in 0..10 {
+        let forwarded = format!("203.0.113.{i}");
+        let page = t
+            .open_through(
+                "GET",
+                &format!("/s/AAAAAAAAAAAAAAAAAAAAA{i}"),
+                "10.0.0.1:4000",
+                Some(&forwarded),
+            )
+            .await;
+        assert_eq!(page.status, StatusCode::NOT_FOUND, "try {i}");
+    }
+    for forwarded in [None, Some("203.0.113.50"), Some("127.0.0.1")] {
+        let page = t
+            .open_through("GET", &path(&link), "10.0.0.1:4000", forwarded)
+            .await;
+        assert_eq!(page.status, StatusCode::TOO_MANY_REQUESTS, "{forwarded:?}");
+    }
+    // Nor can it take the count of the address it names.
+    let page = t
+        .open_through("GET", &path(&link), "203.0.113.3:4000", None)
+        .await;
+    assert_eq!(page.status, StatusCode::OK);
 }
 
 #[tokio::test]

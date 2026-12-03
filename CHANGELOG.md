@@ -10,6 +10,7 @@
 **For admins**
 - Links are on by default, also on an upgraded server. `relevo serve --links false` (`RELEVO_LINKS=false`) turns them all off; turned on again, the same links work. They use the address of invitation links (`--public-url`).
 - Take a `relevo backup` first. The database moves from layout 11 to 12 when `relevo serve` starts: every thread gets its link, with the server's key, which it needs, as since 0.9.0. A link's secret is stored encrypted, beside its SHA-256: a copy of the database holds no link that works. 0.9.x refuses a database of layout 12 (docs/install.md, part 6).
+- Behind a proxy on the same machine (Caddy, Cloudflare Tunnel), the limits on tries at links and at invitation codes count each visitor apart, by the address the proxy writes last in `X-Forwarded-For`, instead of all of them as one (loopback). The header is read only from loopback, never from other addresses; a proxy in front must write it (the examples in `deploy/proxy` do).
 
 ## 0.9.0 (unreleased)
 

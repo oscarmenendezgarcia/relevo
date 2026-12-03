@@ -7,16 +7,18 @@
 //! never logged.
 
 use std::collections::{HashMap, VecDeque};
+use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, QueryRejection};
-use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, Query, State};
+use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use axum::{Extension, Json, Router};
+use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -52,16 +54,61 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/join/{code}/relevo", get(binary))
 }
 
-/// The client's address, as `serve` gives it; none through the router alone (tests).
-pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
-
 /// What failures count against: the client's IP address, or its /64 for IPv6 (one host may have
-/// a whole one). Requests that came with no address count as one.
-pub(crate) fn address(peer: &Peer) -> IpAddr {
-    match peer.as_ref() {
-        Some(Extension(ConnectInfo(a))) => one_host(a.ip()),
-        None => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+/// a whole one; see `one_host`). A request from loopback came through a proxy on this machine
+/// (Caddy, `cloudflared`), whose visitors would otherwise all share one address: for it, the
+/// client is the one `X-Forwarded-For` names last, past the entries of loopback (proxies on this
+/// machine, one behind another). That entry is the one the proxy wrote: proxies append the
+/// address they were reached from (or, as Caddy does, replace whatever the client sent), so
+/// what a client writes there stays to its left. `CF-Connecting-IP` and `Forwarded` are not
+/// read: a proxy that is not Cloudflare passes them on as the client sent them. When that entry
+/// is not an address, or there is none, the request counts as loopback, as before. From any
+/// other address those headers are never read: anyone may send them. Requests that came with no
+/// address (through the router alone, in tests) count as one.
+pub(crate) struct Client(pub(crate) IpAddr);
+
+impl<S: Send + Sync> FromRequestParts<S> for Client {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Infallible> {
+        let peer = parts.extensions.get::<ConnectInfo<SocketAddr>>();
+        Ok(Client(address(peer.map(|c| c.0.ip()), &parts.headers)))
     }
+}
+
+/// The address of `Client`, for a request from `peer` with `headers`.
+fn address(peer: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
+    let Some(peer) = peer.map(|ip| ip.to_canonical()) else {
+        return IpAddr::V4(Ipv4Addr::UNSPECIFIED);
+    };
+    let ip = if peer.is_loopback() {
+        forwarded_for(headers).unwrap_or(peer)
+    } else {
+        peer
+    };
+    one_host(ip)
+}
+
+/// The last address of `X-Forwarded-For` (every line of it, in order) that is not loopback; none
+/// when that entry is not an address (an IP address, or one with a port, as some proxies write).
+fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
+    let lines: Vec<&str> = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .map(|v| v.to_str().ok())
+        .collect::<Option<_>>()?;
+    for entry in lines.iter().rev().flat_map(|l| l.rsplit(',')) {
+        let entry = entry.trim();
+        let ip = entry
+            .parse::<IpAddr>()
+            .or_else(|_| entry.parse::<SocketAddr>().map(|a| a.ip()))
+            .ok()?
+            .to_canonical();
+        if !ip.is_loopback() {
+            return Some(ip);
+        }
+    }
+    None
 }
 
 /// `ip` as one host counts: an IPv4 address (also as `::ffff:a.b.c.d`), or an IPv6 /64.
@@ -261,9 +308,9 @@ impl Refusal {
 }
 
 /// The invitation `code` names, when it works and the client may still try codes.
-fn check(app: &App, peer: &Peer, code: &str) -> Result<Invite, Refusal> {
+fn check(app: &App, client: &Client, code: &str) -> Result<Invite, Refusal> {
     let now = app.clock.now();
-    let attempt = start(app, address(peer), now)?;
+    let attempt = start(app, client.0, now)?;
     let found = db::find_invite(&app.db(), code, now);
     if !matches!(found, Ok(Invite::Unknown)) {
         attempt.forget();
@@ -286,14 +333,14 @@ struct JoinRequest {
 /// `POST /api/join` `{ "code" }`: the invitation used, and a new token of its person.
 async fn join(
     State(app): State<Arc<App>>,
-    peer: Peer,
+    client: Client,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let body = body.map_err(|e| ApiError::bad_request(e.body_text()))?;
     let req: JoinRequest = serde_json::from_slice(&body)
         .map_err(|e| ApiError::bad_request(format!("the body must be {{ \"code\": … }}: {e}")))?;
     let now = app.clock.now();
-    let attempt = start(&app, address(&peer), now).map_err(|refusal| refusal.api())?;
+    let attempt = start(&app, client.0, now).map_err(|refusal| refusal.api())?;
     let redeemed = db::redeem_invite(&app.db(), &req.code, now);
     if !matches!(redeemed, Ok(Err(Invite::Unknown))) {
         attempt.forget();
@@ -385,8 +432,12 @@ fn fill(template: &str, values: &[(&str, String)]) -> String {
 }
 
 /// `GET /join/<code>/install`: the script, or one that says why there is none and fails.
-async fn install(State(app): State<Arc<App>>, peer: Peer, Path(code): Path<String>) -> Response {
-    let (status, script) = match check(&app, &peer, &code) {
+async fn install(
+    State(app): State<Arc<App>>,
+    client: Client,
+    Path(code): Path<String>,
+) -> Response {
+    let (status, script) = match check(&app, &client, &code) {
         Ok(Invite::Valid { address, .. }) => {
             let sums: Vec<String> = binaries(&app)
                 .await
@@ -439,11 +490,11 @@ struct Target {
 /// `GET /join/<code>/relevo?target=<triple>`: the dist's binary for that target, as is.
 async fn binary(
     State(app): State<Arc<App>>,
-    peer: Peer,
+    client: Client,
     Path(code): Path<String>,
     query: Result<Query<Target>, QueryRejection>,
 ) -> Result<Response, ApiError> {
-    check(&app, &peer, &code).map_err(|refusal| refusal.api())?;
+    check(&app, &client, &code).map_err(|refusal| refusal.api())?;
     let Query(Target { target }) =
         query.map_err(|_| ApiError::bad_request("say which binary: ?target=<target triple>"))?;
     let not_found = || ApiError::not_found("this server hands out no relevo for that target");
@@ -489,11 +540,11 @@ fn expires_in(secs: i64) -> String {
 /// `GET /join/<code>`: the invitation, or why it does not work.
 async fn page(
     State(app): State<Arc<App>>,
-    peer: Peer,
+    client: Client,
     Path(code): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let found = check(&app, &peer, &code);
+    let found = check(&app, &client, &code);
     let (handle, bot, address, expires_at) = match found {
         Ok(Invite::Valid {
             handle,
@@ -686,22 +737,108 @@ mod tests {
         assert_eq!(sh_word(""), "''");
     }
 
+    fn from(peer: &str, forwarded: &[&str]) -> IpAddr {
+        let mut headers = HeaderMap::new();
+        for line in forwarded {
+            headers.append("x-forwarded-for", line.parse().unwrap());
+        }
+        address(Some(peer.parse().unwrap()), &headers)
+    }
+
+    fn at(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
     #[test]
     fn addresses_count_by_host() {
-        let peer = |s: &str| Some(Extension(ConnectInfo(s.parse::<SocketAddr>().unwrap())));
+        assert_eq!(from("10.0.0.1", &[]), at("10.0.0.1"));
+        assert_eq!(from("::ffff:10.0.0.1", &[]), at("10.0.0.1"));
+        assert_eq!(from("2001:db8:1:2:3:4:5:6", &[]), at("2001:db8:1:2::"));
         assert_eq!(
-            address(&peer("10.0.0.1:5")),
-            "10.0.0.1".parse::<IpAddr>().unwrap()
+            address(None, &HeaderMap::new()),
+            IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+        );
+    }
+
+    #[test]
+    fn behind_a_proxy_on_loopback_the_client_is_the_last_forwarded_address() {
+        // No header: loopback, as before.
+        assert_eq!(from("127.0.0.1", &[]), at("127.0.0.1"));
+        // (`::1`, as any IPv6 address, by its /64.)
+        assert_eq!(from("::1", &[]), at("::"));
+        // The proxy's entry is the last; what the client wrote stays to its left.
+        assert_eq!(from("127.0.0.1", &["203.0.113.7"]), at("203.0.113.7"));
+        assert_eq!(
+            from("::1", &["198.51.100.1, 203.0.113.7"]),
+            at("203.0.113.7")
         );
         assert_eq!(
-            address(&peer("[::ffff:10.0.0.1]:5")),
-            "10.0.0.1".parse::<IpAddr>().unwrap()
+            from("::ffff:127.0.0.1", &["198.51.100.1", "203.0.113.7"]),
+            at("203.0.113.7")
+        );
+        // Proxies on this machine, one behind another, add loopback: passed over.
+        assert_eq!(
+            from("127.0.0.1", &["198.51.100.1, 203.0.113.7, 127.0.0.1, ::1"]),
+            at("203.0.113.7")
         );
         assert_eq!(
-            address(&peer("[2001:db8:1:2:3:4:5:6]:5")),
-            "2001:db8:1:2::".parse::<IpAddr>().unwrap()
+            from("127.0.0.1", &["203.0.113.7", "127.0.0.1"]),
+            at("203.0.113.7")
         );
-        assert_eq!(address(&None), IpAddr::V4(Ipv4Addr::UNSPECIFIED));
+        // With a port, as some proxies write it; IPv4 mapped in IPv6 is IPv4.
+        assert_eq!(from("127.0.0.1", &["203.0.113.7:4711"]), at("203.0.113.7"));
+        assert_eq!(
+            from("127.0.0.1", &["::ffff:203.0.113.7"]),
+            at("203.0.113.7")
+        );
+        // IPv6 counts by its /64, whether written plainly or with a port.
+        assert_eq!(
+            from("127.0.0.1", &["2001:db8:1:2:3:4:5:6"]),
+            at("2001:db8:1:2::")
+        );
+        assert_eq!(
+            from("::1", &["[2001:db8:1:2:ffff::1]:443"]),
+            at("2001:db8:1:2::")
+        );
+    }
+
+    #[test]
+    fn a_forwarded_address_that_is_not_one_counts_as_loopback() {
+        for bad in [
+            "",
+            " ",
+            "unknown",
+            "203.0.113.7, unknown",
+            "203.0.113.7,",
+            "203.0.113.7 198.51.100.1",
+            "300.1.2.3",
+            "_hidden",
+            "127.0.0.1",
+            "::1, 127.0.0.1",
+        ] {
+            assert_eq!(from("127.0.0.1", &[bad]), at("127.0.0.1"), "{bad:?}");
+        }
+        // Not text: as with no address.
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(b"203.0.113.\xff").unwrap(),
+        );
+        assert_eq!(address(Some(at("::1")), &headers), at("::"));
+        // An entry the client wrote is never read past one that is not an address.
+        assert_eq!(
+            from("127.0.0.1", &["203.0.113.7, garbage, 127.0.0.1"]),
+            at("127.0.0.1")
+        );
+    }
+
+    #[test]
+    fn from_any_other_address_the_header_is_never_read() {
+        for peer in ["10.0.0.1", "192.168.1.20", "2001:db8::5", "0.0.0.0", "::"] {
+            let own = from(peer, &[]);
+            assert_eq!(from(peer, &["203.0.113.7"]), own, "{peer}");
+            assert_eq!(from(peer, &["127.0.0.1"]), own, "{peer}");
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ use rusqlite::{Connection, params};
 
 use crate::crypto::{note_aad, title_aad};
 use crate::db::SYSTEM_PERSON_SQL;
-use crate::join::{Peer, address};
+use crate::join::Client;
 use crate::page::{self, csp_hash, escape};
 use crate::{App, link, lock, waiting, web};
 
@@ -101,10 +101,10 @@ enum Refusal {
 /// `GET /s/<secret>`: the thread, or the page of a link that does not work.
 async fn show(
     State(app): State<Arc<App>>,
-    peer: Peer,
+    client: Client,
     secret: Result<Path<String>, PathRejection>,
 ) -> Response {
-    match find(&app, &peer, secret.ok().map(|Path(s)| s)) {
+    match find(&app, &client, secret.ok().map(|Path(s)| s)) {
         Ok(page) => page,
         Err(Refusal::Gone) => gone().await,
         Err(Refusal::Limited) => refused(
@@ -122,12 +122,12 @@ async fn show(
 
 /// The page of the thread `secret` is the link of, when links are on, it is one and the address
 /// may have it.
-fn find(app: &App, peer: &Peer, secret: Option<String>) -> Result<Response, Refusal> {
+fn find(app: &App, client: &Client, secret: Option<String>) -> Result<Response, Refusal> {
     // Off, nothing is looked up, so there is nothing to guess: no try counts.
     if app.links().is_none() {
         return Err(Refusal::Gone);
     }
-    let addr = address(peer);
+    let addr = client.0;
     let now = app.clock.now();
     // A try counts from the moment it starts, so tries made at once cannot pass the limit
     // together; it is taken back once the link turns out to work.
