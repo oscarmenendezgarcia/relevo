@@ -48,6 +48,11 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/api/inbox", get(inbox))
         .route("/api/threads/{id}", get(thread))
+        .route("/api/threads/{id}/link", post(crate::link::renew))
+        .route(
+            "/api/link",
+            post(crate::link::read).layer(DefaultBodyLimit::max(crate::link::MAX_BODY)),
+        )
         .route(
             "/api/send",
             post(send).layer(DefaultBodyLimit::max(MAX_BODY)),
@@ -179,6 +184,9 @@ struct ThreadOut {
     notes: Option<Vec<NoteOut>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     delivery: Option<Vec<Delivery>>,
+    /// In `thread`: its link (`crate::link`), when links are on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -217,6 +225,10 @@ struct SendResult {
     claimed: Option<&'static str>,
     #[serde(flatten)]
     told: Told,
+    /// The thread's link as it is now (`crate::link`), when links are on; never kept with the
+    /// key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
 }
 
 /// What a `send` says about whom it reached; kept with its key, for a replay.
@@ -731,6 +743,7 @@ fn thread_out(
         new_notes: None,
         notes: None,
         delivery: None,
+        link: None,
     })
 }
 
@@ -1090,6 +1103,7 @@ async fn thread(
         let mut out = thread_out(tx, session, &row)?;
         out.notes = Some(notes_after(tx, app.key(), &row.id, 0, None)?);
         out.delivery = Some(delivery(tx, &row.id)?);
+        out.link = crate::link::of(tx, &app, &row.id)?;
         tracing::info!(person = %caller.handle, session = session.id, thread = %row.id, "thread");
         Ok(out)
     })?;
@@ -1234,7 +1248,9 @@ fn write(
 
     // Only a request past its own parameter checks counts as seen.
     as_session(app, caller, true, |tx, session, now| {
-        write_as(tx, app, caller, session, &req, &whom, now)
+        let (mut result, woken) = write_as(tx, app, caller, session, &req, &whom, now)?;
+        result.link = crate::link::of(tx, app, &result.thread)?;
+        Ok((result, woken))
     })
 }
 
@@ -1392,6 +1408,7 @@ fn write_as(
             added,
             reached,
         },
+        link: None,
     };
     if let Some(key) = &req.key {
         let told = serde_json::to_string(&result.told).map_err(|_| ApiError::internal())?;
@@ -1560,6 +1577,7 @@ fn replay(
         status: "open",
         claimed: claim(claimed_by, session),
         told,
+        link: None,
     }))
 }
 
@@ -1748,15 +1766,18 @@ fn open_thread(
     }
 
     let id = random_id("r_");
+    let (link_hash, link_enc, _) = crate::link::new(app.key(), &id);
     conn.execute(
-        "INSERT INTO threads (id, kind, title, opener_id, status, created_at)
-         VALUES (?1, ?2, ?3, ?4, 'open', ?5)",
+        "INSERT INTO threads (id, kind, title, opener_id, status, created_at, link_hash, link_enc)
+         VALUES (?1, ?2, ?3, ?4, 'open', ?5, ?6, ?7)",
         params![
             id,
             kind,
             app.key().seal(&title_aad(&id), title_of(text).as_bytes()),
             caller.person_id,
-            now
+            now,
+            link_hash,
+            link_enc
         ],
     )?;
     let mut add = conn.prepare(

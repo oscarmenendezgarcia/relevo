@@ -832,7 +832,7 @@ async fn a_person_invited_later_and_one_deactivated_keep_to_their_own_threads() 
 
 /// A layout-7 database made before the timeline's tables (by relevo 0.4.0) gets them when the
 /// server moves it to layout 8, which reads `thread_closes` only once `SCHEMA` made it (and on to
-/// layouts 9 and 10).
+/// the layouts after it).
 #[test]
 fn a_layout_7_database_without_the_timeline_tables_gets_them_when_it_migrates() {
     let dir = std::env::temp_dir().join(db::random_id("relevo-timeline-"));
@@ -847,6 +847,9 @@ fn a_layout_7_database_without_the_timeline_tables_gets_them_when_it_migrates() 
              ALTER TABLE sessions DROP COLUMN agent;
              ALTER TABLE sessions DROP COLUMN client_inferred;
              ALTER TABLE sessions DROP COLUMN client;
+             DROP INDEX threads_by_link;
+             ALTER TABLE threads DROP COLUMN link_enc;
+             ALTER TABLE threads DROP COLUMN link_hash;
              PRAGMA user_version = 7;",
         )
         .unwrap();
@@ -864,7 +867,7 @@ fn a_layout_7_database_without_the_timeline_tables_gets_them_when_it_migrates() 
     let version: i64 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 11);
+    assert_eq!(version, 12);
     drop(conn);
     std::fs::remove_dir_all(&dir).unwrap();
 }

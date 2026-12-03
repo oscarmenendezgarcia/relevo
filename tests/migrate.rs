@@ -2,8 +2,9 @@
 //! layout 6, made by relevo 0.3.0 (`tests/fixtures/make-layout6.sh`), of layout 7, made by
 //! relevo 0.4.4 (`tests/fixtures/make-layout7.sh`), of layout 8, made by a development build of
 //! 0.5.0 (`tests/fixtures/make-layout8.sh`), of layout 9, made by relevo 0.5.0
-//! (`tests/fixtures/make-layout9.sh`), and of layout 10, made by relevo 0.8.1
-//! (`tests/fixtures/make-layout10.sh`), migrated in place when this version first opens them, then
+//! (`tests/fixtures/make-layout9.sh`), of layout 10, made by relevo 0.8.1
+//! (`tests/fixtures/make-layout10.sh`), and of layout 11, made by a build of 0.9.0
+//! (`tests/fixtures/make-layout11.sh`), migrated in place when this version first opens them, then
 //! used through the HTTP router.
 
 use std::path::{Path, PathBuf};
@@ -29,6 +30,8 @@ const LAYOUT9: &str = include_str!("fixtures/layout9.sql");
 const FIXTURE9: &str = include_str!("fixtures/layout9-tokens.json");
 const LAYOUT10: &str = include_str!("fixtures/layout10.sql");
 const FIXTURE10: &str = include_str!("fixtures/layout10-tokens.json");
+const LAYOUT11: &str = include_str!("fixtures/layout11.sql");
+const FIXTURE11: &str = include_str!("fixtures/layout11-tokens.json");
 
 /// A directory of its own, removed when the test ends.
 struct TempDir(PathBuf);
@@ -79,6 +82,24 @@ fn layout9(path: &str) -> i64 {
 /// The layout 10 database, as a file, and when its sessions were last seen.
 fn layout10(path: &str) -> i64 {
     made_by(path, LAYOUT10, 10)
+}
+
+/// The layout 11 database, as a file, with its key next to it (`key_file`), and when its sessions
+/// were last seen.
+fn layout11(path: &str) -> i64 {
+    let fixture: Value = serde_json::from_str(FIXTURE11).unwrap();
+    let hex = fixture["key"].as_str().unwrap();
+    let key: Vec<u8> = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+        .collect();
+    let file = key_file(path);
+    std::fs::write(&file, key).unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    made_by(path, LAYOUT11, 11)
 }
 
 fn made_by(path: &str, dump: &str, layout: i64) -> i64 {
@@ -218,7 +239,7 @@ async fn a_layout_5_database_migrates_and_what_waited_for_a_reply_stays_pending(
     let path = dir.db();
     let seen = layout5(&path);
     let app = serve(&path, seen + 60);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     let f = Fixture {
         app,
         v: serde_json::from_str(FIXTURE).unwrap(),
@@ -367,7 +388,7 @@ async fn a_layout_5_database_migrates_and_what_waited_for_a_reply_stays_pending(
         )
         .unwrap();
     assert_eq!(pending, 4);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
 }
 
 /// The columns of every table and the definition of every index, as `db::open` leaves them.
@@ -428,6 +449,7 @@ fn a_migrated_database_has_the_layout_of_a_new_one() {
         ("8.db", layout8),
         ("9.db", layout9),
         ("10.db", layout10),
+        ("11.db", layout11),
     ] {
         let migrated = dir.0.join(name);
         let migrated = migrated.to_str().unwrap();
@@ -442,6 +464,17 @@ fn a_migrated_database_has_the_layout_of_a_new_one() {
             })
             .unwrap();
         assert_eq!(broken, 0, "{name}");
+        // Every thread got its link in the same start.
+        let (threads, unlinked): (i64, i64) = conn
+            .query_row(
+                "SELECT count(*), count(*) FILTER (WHERE link_hash IS NULL OR link_enc IS NULL)
+                 FROM threads",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert!(threads > 0, "{name}");
+        assert_eq!(unlinked, 0, "{name}");
     }
 }
 
@@ -571,7 +604,7 @@ fn a_failed_migration_from_layout_7_leaves_it_at_layout_7() {
     conn.execute_batch("DROP TRIGGER no_reopening").unwrap();
     drop(conn);
     serve_open(&path).unwrap();
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
 }
 
 #[test]
@@ -593,7 +626,7 @@ fn a_broken_reference_elsewhere_does_not_stop_the_migration() {
     .unwrap();
     drop(conn);
     serve_open(&path).unwrap();
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     // Still broken: the check the migration makes is over the tables that refer to threads.
     let conn = rusqlite::Connection::open(&path).unwrap();
     let broken: i64 = conn
@@ -610,7 +643,7 @@ fn a_broken_reference_elsewhere_does_not_stop_the_migration() {
 fn other_layouts_are_refused_and_left_as_they_are() {
     for (version, says) in [
         (4, "older version of relevo"),
-        (12, "newer version of relevo"),
+        (13, "newer version of relevo"),
     ] {
         let dir = TempDir::new();
         let path = dir.db();
@@ -663,6 +696,7 @@ fn only_serve_migrates_and_checking_writes_nothing() {
         ),
         (9, layout9, "relevo 0.5.x"),
         (10, layout10, "relevo 0.6.0 to 0.8.x"),
+        (11, layout11, "relevo 0.9.x"),
     ] {
         let path = dir.0.join(format!("{version}.db"));
         let path = path.to_str().unwrap();
@@ -697,7 +731,7 @@ fn only_serve_migrates_and_checking_writes_nothing() {
         // The server migrates it; then everything opens it, and checking says so, also while it
         // is open (read-only, through its -wal and -shm).
         let (conn, _) = serve_open(path).unwrap();
-        assert_eq!(user_version(path), 11);
+        assert_eq!(user_version(path), 12);
         assert_eq!(
             db::check(path, || Ok(key_file(path))).unwrap(),
             db::Layout::Current
@@ -777,7 +811,7 @@ async fn a_layout_6_database_migrates_its_team_questions_to_the_global_board() {
     };
     let before = open(flags(&path));
     let app = serve(&path, seen + 60);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     // Delivery, handled and claims stay as they were, and so does what is pending.
     assert_eq!(open(flags(&path)), before);
     let f = Fixture {
@@ -899,7 +933,7 @@ async fn a_layout_7_database_migrates_and_its_closed_threads_open_with_nothing_p
     };
     assert!(unfetched(&path) >= 2);
     let app = serve(&path, seen + 60);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     // Nothing became pending, and no thread is closed.
     assert_eq!(waiting(&path), before);
     let closed: i64 = rusqlite::Connection::open(&path)
@@ -1033,7 +1067,7 @@ async fn a_layout_8_database_migrates_and_its_sessions_report_their_clients() {
     let seen = layout8(&path);
     let before = flags(&path);
     let app = serve(&path, seen + 60);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     // Delivery, handled and claims are as they were.
     assert_eq!(flags(&path), before);
     // Every session is kept, and has said nothing of its client yet.
@@ -1083,7 +1117,7 @@ async fn a_layout_9_database_migrates_and_its_sessions_say_their_agent() {
     let seen = layout9(&path);
     let before = flags(&path);
     let app = serve(&path, seen + 60);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     // Delivery, handled and claims are as they were.
     assert_eq!(flags(&path), before);
     // Every session is kept, with its client, and has said nothing of its agent yet.
@@ -1183,7 +1217,7 @@ async fn a_layout_10_database_is_encrypted_in_place_and_reads_back_as_it_was() {
     // The key file is made where it is asked for, its directory too.
     let key_path = dir.0.join("config/relevo-server/server.key");
     let (conn, key) = db::open_migrating(&path, &key_path).unwrap();
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
     let check = db::key_check(&conn).unwrap().unwrap();
     assert!(
         relevo::crypto::load(&key_path)
@@ -1337,7 +1371,7 @@ fn an_encrypted_database_refuses_another_key_or_none_and_never_makes_one() {
     let checked = format!("{:#}", db::check(&path, || Ok(other.clone())).unwrap_err());
     assert_eq!(checked, refused);
     assert_eq!(std::fs::read(&path).unwrap(), before);
-    assert_eq!(user_version(&path), 11);
+    assert_eq!(user_version(&path), 12);
 
     // Its own key opens it.
     assert_eq!(
@@ -1410,4 +1444,125 @@ fn text_that_is_not_utf8_is_encrypted_as_it_is() {
         .unwrap();
     let aad = relevo::crypto::note_aad(&thread, &note);
     assert_eq!(key.open(&aad, &sealed).unwrap(), [0xc3, 0x28, 0xff]);
+}
+
+/// The links of the database at `path`: each thread's id, link hash and sealed secret, by id.
+fn links(conn: &rusqlite::Connection) -> Vec<(String, Vec<u8>, Vec<u8>)> {
+    conn.prepare("SELECT id, link_hash, link_enc FROM threads ORDER BY id")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Which files of the database at `path` (with its `-wal` and `-shm`) hold any of `secrets`, as
+/// bytes.
+fn holding(path: &str, secrets: &[Vec<u8>]) -> Vec<String> {
+    let mut found = Vec::new();
+    for (ext, bytes) in files(path) {
+        let Some(bytes) = bytes else { continue };
+        for secret in secrets {
+            if bytes.windows(secret.len()).any(|w| w == secret.as_slice()) {
+                found.push(format!("{ext}: {}", String::from_utf8_lossy(secret)));
+            }
+        }
+    }
+    found
+}
+
+/// Layout 11 to 12: in the start that migrates it, with the database's key, every thread gets a
+/// link of its own, kept as its SHA-256 and sealed for its row, never in the clear in any file of
+/// the database. A restart changes none. Without its key, the database is left as it was.
+#[tokio::test]
+async fn a_layout_11_database_gives_each_thread_a_link_kept_sealed() {
+    use base64::Engine;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use relevo::crypto::link_aad;
+    use sha2::{Digest, Sha256};
+
+    let dir = TempDir::new();
+    let path = dir.db();
+    let seen = layout11(&path);
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "journal_mode", "WAL")
+        .unwrap();
+    assert_eq!(
+        db::check(&path, || Ok(key_file(&path))).unwrap(),
+        db::Layout::Migrates(11)
+    );
+
+    // Without its key: refused, and left at layout 11, without the new columns.
+    let missing = dir.0.join("restored/server.key");
+    let err = format!("{:#}", db::open_migrating(&path, &missing).unwrap_err());
+    assert!(err.contains("there is no key"), "{err}");
+    assert!(!missing.exists());
+    assert_eq!(user_version(&path), 11);
+    let columns: i64 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM pragma_table_info('threads') WHERE name LIKE 'link%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(columns, 0);
+
+    let (conn, key) = serve_open(&path).unwrap();
+    assert_eq!(user_version(&path), 12);
+    let given = links(&conn);
+    assert_eq!(given.len(), 3);
+    let mut secrets = Vec::new();
+    for (id, hash, sealed) in &given {
+        let secret = key
+            .open(&link_aad(id), sealed)
+            .expect("sealed for its thread");
+        assert_eq!(secret.len(), 16);
+        assert_eq!(hash.as_slice(), Sha256::digest(&secret).as_slice());
+        for (other, _, _) in given.iter().filter(|(other, _, _)| other != id) {
+            assert!(key.open(&link_aad(other), sealed).is_none(), "{other}");
+        }
+        secrets.push(secret);
+    }
+    let distinct: std::collections::BTreeSet<_> = secrets.iter().collect();
+    assert_eq!(distinct.len(), 3);
+    let shown: Vec<Vec<u8>> = secrets
+        .iter()
+        .map(|s| URL_SAFE_NO_PAD.encode(s).into_bytes())
+        .collect();
+    let clear: Vec<Vec<u8>> = secrets.iter().chain(&shown).cloned().collect();
+    // Not in the database, nor in its -wal, while it is open.
+    assert_eq!(holding(&path, &clear), Vec::<String>::new());
+
+    // Through the API: a participant sees the link; someone who takes no part in the thread
+    // reads it by the link, and stays out of it.
+    let f = Fixture {
+        app: App::with_dist(conn, Clock::fixed(seen + 60), 5, None, key),
+        v: serde_json::from_str(FIXTURE11).unwrap(),
+    };
+    f.app.links_on("https://relevo.test");
+    let direct = f.thread("direct");
+    let at = given.iter().position(|(id, _, _)| *id == direct).unwrap();
+    let ana = f.agent("ana", "ana-cc-0001", "pagos-api");
+    let th = ana.thread(&direct).await;
+    let link = format!(
+        "https://relevo.test/s/{}",
+        String::from_utf8(shown[at].clone()).unwrap()
+    );
+    assert_eq!(th["link"], link.as_str());
+    let carl = f.agent("carl", "carl-hermes1", "");
+    let (status, v) = carl
+        .call("POST", "/api/link", Some(json!({ "link": link })))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{v}");
+    assert_eq!(v["participant"], false);
+    assert_eq!(v["link"], Value::Null);
+    assert_eq!(v["notes"][1]["text"], "Rotated, the vault has it.");
+    drop((ana, carl, f));
+    assert_eq!(holding(&path, &clear), Vec::<String>::new());
+
+    // A restart gives no thread a new link.
+    let (conn, _) = serve_open(&path).unwrap();
+    assert_eq!(links(&conn), given);
 }

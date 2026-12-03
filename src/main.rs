@@ -71,6 +71,18 @@ enum Command {
         /// --tls-name or the address it listens on, and its port]
         #[arg(long, value_name = "URL", env = "RELEVO_PUBLIC_URL")]
         public_url: Option<String>,
+        /// Every thread has a read-only link, <public url>/s/<secret>, that its participants can
+        /// share (docs/protocol.md, "Links"). `false` turns every link off; turned on again, the
+        /// same links work.
+        #[arg(
+            long,
+            value_name = "BOOL",
+            env = "RELEVO_LINKS",
+            default_value_t = true,
+            action = clap::ArgAction::Set,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        links: bool,
     },
     /// Print the SHA-256 fingerprint of the certificate `serve --tls` uses, for teammates to
     /// compare with what `relevo connect` shows.
@@ -956,6 +968,7 @@ async fn main() -> Result<()> {
             dist,
             no_release_notes,
             public_url: given_url,
+            links,
         } => {
             let (tls, mut public) = server_tls(
                 &db_file,
@@ -995,6 +1008,15 @@ async fn main() -> Result<()> {
                 %url,
                 "invitation links point at this address (--public-url changes it)"
             );
+            if links {
+                app.links_on(&url);
+                tracing::info!(
+                    "thread links are on: each thread's participants can share a read-only \
+                     link to it, {url}/s/… (--links false turns them off)"
+                );
+            } else {
+                tracing::info!("thread links are off (--links false)");
+            }
             // Posted once the server can serve: bound, with its TLS set up.
             release_notes(&app, no_release_notes, db::now_unix());
             if tls.is_none() && !addr.ip().is_loopback() {
@@ -1276,7 +1298,7 @@ mod tests {
     /// One test, because it changes the process environment.
     #[test]
     fn defaults_and_environment() {
-        const VARS: [&str; 8] = [
+        const VARS: [&str; 9] = [
             "RELEVO_DB",
             "RELEVO_ADDR",
             "RELEVO_TEAM_QUESTIONS_PER_DAY",
@@ -1285,6 +1307,7 @@ mod tests {
             "RELEVO_TLS_CERT",
             "RELEVO_TLS_KEY",
             "RELEVO_DIST",
+            "RELEVO_LINKS",
         ];
         // SAFETY: no other test in this binary reads or writes the environment.
         unsafe { VARS.iter().for_each(|v| std::env::remove_var(v)) };
@@ -1293,6 +1316,33 @@ mod tests {
         assert_eq!(cli.db, None);
         assert_eq!(serve_args(&cli), ("127.0.0.1:7878".parse().unwrap(), 5));
         assert_eq!(tls_args(&cli), (false, vec![]));
+        // Thread links: on unless told otherwise, by the flag or the environment.
+        let links = |args: &[&str]| -> Option<bool> {
+            match Cli::try_parse_from([&["relevo", "serve"], args].concat())
+                .ok()?
+                .command
+            {
+                Command::Serve { links, .. } => Some(links),
+                _ => panic!("not serve"),
+            }
+        };
+        assert_eq!(links(&[]), Some(true));
+        assert_eq!(links(&["--links", "false"]), Some(false));
+        assert_eq!(links(&["--links", "true"]), Some(true));
+        assert_eq!(links(&["--links", "maybe"]), None);
+        assert_eq!(links(&["--links"]), None);
+        for (value, on) in [
+            ("false", false),
+            ("0", false),
+            ("off", false),
+            ("true", true),
+        ] {
+            unsafe { std::env::set_var("RELEVO_LINKS", value) };
+            assert_eq!(links(&[]), Some(on), "RELEVO_LINKS={value}");
+        }
+        unsafe { std::env::set_var("RELEVO_LINKS", "maybe") };
+        assert_eq!(links(&[]), None);
+        unsafe { std::env::remove_var("RELEVO_LINKS") };
 
         // TLS: names only with --tls, a certificate of yours only with its key, not both.
         let parse = |args: &[&str]| {

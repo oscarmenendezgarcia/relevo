@@ -191,6 +191,9 @@ pub struct ThreadOut {
     /// In one thread: who of them is marked as a bot.
     #[serde(skip_serializing_if = "Option::is_none")]
     bots: Option<Vec<String>>,
+    /// The thread's link (`crate::link`), to a participant, when links are on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link: Option<String>,
 }
 
 /// One thread of the person, as the queries read it.
@@ -207,6 +210,8 @@ struct Row {
     handled: bool,
     /// The latest note by someone else than the person; 0 when nobody else has written.
     last_other_seq: i64,
+    /// The thread's link, sealed (`threads.link_enc`); `None` to someone who takes no part in it.
+    link: Option<Vec<u8>>,
 }
 
 // ---------- queries ----------
@@ -219,10 +224,27 @@ SELECT t.id, t.kind, t.title, o.handle, p.named_seq IS NOT NULL, p.waiting, p.la
        (SELECT min(n.seq) FROM notes n WHERE n.thread_id = t.id),
        (SELECT count(*) FROM notes n WHERE n.thread_id = t.id),
        p.last_other_seq > 0 AND coalesce(p.handled_seq, 0) >= p.last_other_seq,
-       p.last_other_seq
+       p.last_other_seq, t.link_enc
 FROM participants p INDEXED BY participants_timeline
 JOIN threads t ON t.id = p.thread_id
 JOIN people o ON o.id = t.opener_id";
+
+/// Thread `?2` as `ROW_SQL` reads it for person `?1`, whether or not they take part in it (a
+/// thread read by its link), and whether they do. To someone who does not, it names nobody,
+/// is pending for nobody and handled by nobody, and has no link.
+const ANY_ROW_SQL: &str = "
+SELECT t.id, t.kind, t.title, o.handle, p.named_seq IS NOT NULL, coalesce(p.waiting, 0),
+       coalesce(p.last_seq, (SELECT max(n.seq) FROM notes n WHERE n.thread_id = t.id), 0),
+       (SELECT min(n.seq) FROM notes n WHERE n.thread_id = t.id),
+       (SELECT count(*) FROM notes n WHERE n.thread_id = t.id),
+       coalesce(p.last_other_seq > 0 AND coalesce(p.handled_seq, 0) >= p.last_other_seq, 0),
+       coalesce(p.last_other_seq, 0),
+       CASE WHEN p.person_id IS NOT NULL THEN t.link_enc END,
+       p.person_id IS NOT NULL
+FROM threads t
+JOIN people o ON o.id = t.opener_id
+LEFT JOIN participants p ON p.thread_id = t.id AND p.person_id = ?1
+WHERE t.id = ?2";
 
 /// What `tab=threads` lists: the person's (`p`) `direct` and `team` threads, and the `global`
 /// threads that name them.
@@ -246,6 +268,7 @@ fn row(r: &rusqlite::Row, key: &Key) -> rusqlite::Result<Row> {
         notes: r.get(8)?,
         handled: r.get(9)?,
         last_other_seq: r.get(10)?,
+        link: r.get(11)?,
     })
 }
 
@@ -375,7 +398,8 @@ fn texts<'a>(items: impl IntoIterator<Item = &'a String>) -> Vec<SqlValue> {
 
 /// The threads of `rows`, in one query for each of their participants, teams and notes (not one
 /// per thread).
-fn threads_out(conn: &Connection, key: &Key, rows: Vec<Row>) -> Result<Vec<ThreadOut>, ApiError> {
+fn threads_out(conn: &Connection, app: &App, rows: Vec<Row>) -> Result<Vec<ThreadOut>, ApiError> {
+    let key = app.key();
     let ids: Vec<SqlValue> = texts(rows.iter().map(|r| &r.id));
     let not_global: Vec<SqlValue> =
         texts(rows.iter().filter(|r| r.kind != "global").map(|r| &r.id));
@@ -412,24 +436,28 @@ fn threads_out(conn: &Connection, key: &Key, rows: Vec<Row>) -> Result<Vec<Threa
         })?
         .into_iter()
         .collect();
-    Ok(rows
-        .into_iter()
+    rows.into_iter()
         .map(|r| {
             let note = |seq: i64| (seq > 0 && seq != r.first_seq).then(|| notes.get(&seq).cloned());
             let last = note(r.last_seq).flatten();
             let other = note(r.last_other_seq).flatten();
             let first = notes.get(&r.first_seq).cloned();
-            ThreadOut {
+            let link = match (app.links(), &r.link) {
+                (Some(base), Some(sealed)) => Some(crate::link::url(base, key, &r.id, sealed)?),
+                _ => None,
+            };
+            Ok(ThreadOut {
                 participants: participants.remove(&r.id).unwrap_or_default(),
                 teams: teams.remove(&r.id).unwrap_or_default(),
                 notes: Notes::Count(r.notes),
                 first_note: first,
                 last_note: Some(last),
                 last_other_note: Some(other),
+                link,
                 ..thread_out(r)
-            }
+            })
         })
-        .collect())
+        .collect()
 }
 
 /// The fields every shape of a thread has.
@@ -452,6 +480,7 @@ fn thread_out(r: Row) -> ThreadOut {
         cursor: r.last_seq.to_string(),
         names: None,
         bots: None,
+        link: None,
     }
 }
 
@@ -537,7 +566,7 @@ pub async fn list(
     let more = rows.len() > params.limit;
     rows.truncate(params.limit);
     let cursor = more.then(|| rows.last().map(|r| r.last_seq.to_string()));
-    let threads = threads_out(&conn, app.key(), rows)?;
+    let threads = threads_out(&conn, &app, rows)?;
 
     let (board, threads_count, waiting, answered): (i64, i64, i64, i64) =
         conn.query_row(&counts_sql(), [me], |r| {
@@ -604,15 +633,45 @@ pub async fn thread(
 ) -> Result<Json<ThreadOut>, ApiError> {
     let Path(id) = id.map_err(|_| ApiError::not_found("no such thread"))?;
     let conn = app.db();
-    let row = conn
+    let Some((out, _)) = full(&conn, &app, &reader, &id, false)? else {
+        return Err(ApiError::not_found("no such thread"));
+    };
+    tracing::info!(person = %reader.handle, thread = %out.id, "timeline thread");
+    Ok(Json(out))
+}
+
+/// Thread `id` as `reader` reads it, every note in full, and whether they take part in it;
+/// `None` when there is no such thread, or, unless `anyone`, when they take no part in it
+/// (found before anything is decrypted). Reads only.
+pub(crate) fn full(
+    conn: &Connection,
+    app: &App,
+    reader: &Reader,
+    id: &str,
+    anyone: bool,
+) -> Result<Option<(ThreadOut, bool)>, ApiError> {
+    let participant: Option<bool> = conn
         .query_row(
-            &format!("{ROW_SQL} WHERE p.person_id = ?1 AND p.thread_id = ?2"),
-            params![reader.person_id, id],
-            |r| row(r, app.key()),
+            "SELECT EXISTS (SELECT 1 FROM participants WHERE thread_id = ?1 AND person_id = ?2)
+             FROM threads WHERE id = ?1",
+            params![id, reader.person_id],
+            |r| r.get(0),
         )
+        .optional()?;
+    match participant {
+        Some(true) => {}
+        Some(false) if anyone => {}
+        _ => return Ok(None),
+    }
+    let Some((row, participant)) = conn
+        .query_row(ANY_ROW_SQL, params![reader.person_id, id], |r| {
+            Ok((row(r, app.key())?, r.get::<_, bool>(12)?))
+        })
         .optional()?
-        .ok_or_else(|| ApiError::not_found("no such thread"))?;
-    let mut out = threads_out(&conn, app.key(), vec![row])?
+    else {
+        return Ok(None);
+    };
+    let mut out = threads_out(conn, app, vec![row])?
         .pop()
         .ok_or_else(ApiError::internal)?;
     let notes: Vec<NoteOut> = conn
@@ -625,11 +684,10 @@ pub async fn thread(
     out.last_other_note = None;
     let mut named = BTreeSet::from([reader.handle.clone()]);
     handles_of(&out, &mut named);
-    let (names, bots) = names(&conn, named)?;
+    let (names, bots) = names(conn, named)?;
     out.names = Some(names);
     out.bots = Some(bots);
-    tracing::info!(person = %reader.handle, thread = %out.id, "timeline thread");
-    Ok(Json(out))
+    Ok(Some((out, participant)))
 }
 
 #[cfg(test)]

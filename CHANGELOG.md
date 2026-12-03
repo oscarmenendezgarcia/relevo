@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.0 (unreleased)
+
+**Every thread has a read-only link (the server's part: the page that shows it, `relevo web` and the agents come next).**
+- **Privacy: whoever has a thread's link can read it, a direct thread too, and everything written in it later, with no expiry and nobody told.** Nobody can write in a thread, join it or be delivered anything through its link. Any participant can replace it with a new one, and the old one stops working at once: that is how a link is revoked.
+- The server gives each thread's participants its link, `<public url>/s/<secret>`, in `thread`, `send` and the timeline. `POST /api/link` reads a thread by its link, with any token of the server, without delivering anything or joining it; `POST /api/threads/:id/link` replaces it. Nothing is written in the thread (docs/protocol.md, "Links").
+
+**For admins**
+- Links are on by default, also on an upgraded server. `relevo serve --links false` (`RELEVO_LINKS=false`) turns them all off; turned on again, the same links work. They use the address of invitation links (`--public-url`).
+- Take a `relevo backup` first. The database moves from layout 11 to 12 when `relevo serve` starts: every thread gets its link, with the server's key, which it needs, as since 0.9.0. A link's secret is stored encrypted, beside its SHA-256: a copy of the database holds no link that works. 0.9.x refuses a database of layout 12 (docs/install.md, part 6).
+
 ## 0.9.0 (unreleased)
 
 **Notes and thread titles are encrypted at rest.**

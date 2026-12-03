@@ -36,14 +36,20 @@ CREATE TABLE IF NOT EXISTS tokens (
 -- `threads.title` and `notes.text` hold, since layout 11, values encrypted for their row
 -- (`crypto`): BLOBs, which a TEXT column keeps as they are. A database `serve` has not opened
 -- since it was made may still hold them in plain text (see `server_key`).
+-- `link_hash` and `link_enc` are the thread's link (`link`), since layout 12: the SHA-256 of its
+-- secret, to find the thread by, and the secret sealed for the thread, to show it again to its
+-- participants. Never NULL once `serve` has opened the database (see `give_links`).
 CREATE TABLE IF NOT EXISTS threads (
     id         TEXT PRIMARY KEY,
     kind       TEXT NOT NULL CHECK (kind IN ('direct', 'team', 'global')),
     title      TEXT NOT NULL,
     opener_id  INTEGER NOT NULL REFERENCES people(id),
     status     TEXT NOT NULL CHECK (status IN ('open', 'closed')),
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    link_hash  BLOB,
+    link_enc   BLOB
 );
+CREATE UNIQUE INDEX IF NOT EXISTS threads_by_link ON threads(link_hash);
 -- A session is one running agent of a person, named by the `Relevo-Session` header under one
 -- token (`client_id` is '' for the token's default session). `context` is the latest
 -- `Relevo-Context` (NULL: general). `claims` is 1 while the session may hold claims: from its
@@ -352,12 +358,13 @@ pub const CLAIM_LAPSE_SECS: i64 = 15 * 60;
 
 /// The layout of `SCHEMA`, kept in SQLite's `user_version`. A database of layout 5 (relevo 0.1.0
 /// to 0.2.x), 6 (relevo 0.3.x), 7 (relevo 0.4.x), 8 (development builds of 0.5.0), 9 (relevo
-/// 0.5.x) or 10 (relevo 0.6.0 to 0.8.x) is migrated in place (`MIGRATE_FROM_5` to
-/// `MIGRATE_FROM_9`, then `OPEN_CLOSED`, then `server_key`), by `relevo serve` only; any other
-/// layout is refused, never half-updated (`CREATE TABLE IF NOT EXISTS` would skip the old tables
-/// and fail on their missing columns). Layout 11 changes no table: its note text and thread
-/// titles are encrypted (`crypto`), which no version before it can read.
-const SCHEMA_VERSION: i64 = 11;
+/// 0.5.x), 10 (relevo 0.6.0 to 0.8.x) or 11 (relevo 0.9.x) is migrated in place (`MIGRATE_FROM_5`
+/// to `MIGRATE_FROM_11`, then `OPEN_CLOSED`, then `server_key` and `give_links`), by `relevo serve`
+/// only; any other layout is refused, never half-updated (`CREATE TABLE IF NOT EXISTS` would skip
+/// the old tables and fail on their missing columns). Layout 11 changes no table: its note text
+/// and thread titles are encrypted (`crypto`), which no version before it can read. Layout 12
+/// gives every thread its link (`link`).
+const SCHEMA_VERSION: i64 = 12;
 
 /// Layout 5 to 6: the handled state of each participant, from what layout 5 recorded as handling.
 /// A thread that was `waiting` there (open, direct, its latest note not theirs) waited for their
@@ -453,6 +460,14 @@ ALTER TABLE sessions ADD COLUMN client_inferred INTEGER NOT NULL DEFAULT 0;
 /// request.
 const MIGRATE_FROM_9: &str = "ALTER TABLE sessions ADD COLUMN agent TEXT;";
 
+/// Layout 11 to 12, before `SCHEMA` (which brings their index): the columns of each thread's
+/// link, filled in by `give_links` in the same transaction, with the key. The new columns go
+/// last, as in `SCHEMA`.
+const MIGRATE_FROM_11: &str = "
+ALTER TABLE threads ADD COLUMN link_hash BLOB;
+ALTER TABLE threads ADD COLUMN link_enc BLOB;
+";
+
 /// Layout 7 to 8, after `SCHEMA` (which brings `thread_closes` to a database that did not have it
 /// yet): every closed thread opens, handled by each of its named participants up to its latest
 /// note, so nothing becomes pending. Where that covers a note by someone else they had not
@@ -509,7 +524,7 @@ UPDATE session_threads SET resolved = 0 WHERE resolved != 0;
 UPDATE threads SET status = 'open' WHERE status = 'closed';
 ";
 
-/// Opens (or creates) the database and applies the schema. A database of layout 5 to 10 is
+/// Opens (or creates) the database and applies the schema. A database of layout 5 to 11 is
 /// refused: only `relevo serve` migrates it (`open_migrating`), so that an admin command never
 /// changes the layout behind the owner's back, before a backup. No key: the admin commands never
 /// read note text nor thread titles. `":memory:"` works for tests.
@@ -517,10 +532,11 @@ pub fn open(path: &str) -> Result<Connection> {
     Ok(open_with(path, None, OPEN_PATIENCE)?.0)
 }
 
-/// `open`, migrating a database of layout 5 to 10 in place, with the key in `key_file`: for
+/// `open`, migrating a database of layout 5 to 11 in place, with the key in `key_file`: for
 /// `relevo serve`. A database encrypted already opens only with the key it was encrypted with,
 /// which must be there; one never encrypted takes the key in `key_file` (made if missing), and
-/// every note text and thread title in it is encrypted (see `server_key`).
+/// every note text and thread title in it is encrypted (see `server_key`). Every thread without a
+/// link gets one (see `give_links`).
 pub fn open_migrating(path: &str, key_file: &Path) -> Result<(Connection, Key)> {
     let (conn, key) = open_with(path, Some(key_file), OPEN_PATIENCE)?;
     Ok((conn, key.expect("a key file gives a key")))
@@ -640,6 +656,8 @@ fn try_open(
                 tx.execute_batch(MIGRATE_FROM_9)
                     .with_context(|| format!("migrating database {path} from layout 9 to 10"))?;
             }
+            tx.execute_batch(MIGRATE_FROM_11)
+                .with_context(|| format!("migrating database {path} from layout 11 to 12"))?;
             from = Some(old);
         }
         Layout::New | Layout::Current => {}
@@ -665,12 +683,24 @@ fn try_open(
     let key = key_file
         .map(|file| server_key(&tx, path, file))
         .transpose()?;
+    let linked = match &key {
+        Some((key, _)) => give_links(&tx, key)
+            .with_context(|| format!("giving the threads of database {path} their links"))?,
+        None => 0,
+    };
     tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     tx.commit()?;
     if let Some(old) = from {
         for line in migrated(old, opened) {
             tracing::info!(db = path, "{line}");
         }
+    }
+    if linked > 0 {
+        tracing::info!(
+            db = path,
+            threads = linked,
+            "gave each thread without a link its link"
+        );
     }
     if let (Some(file), Some((_, Some(sealed)))) = (key_file, &key) {
         let key_file = file.display();
@@ -799,6 +829,22 @@ fn seal_plain(tx: &Connection, key: &Key) -> rusqlite::Result<(usize, usize)> {
     Ok((notes, titles.len()))
 }
 
+/// Gives every thread without a link (all of them, in a database of layout 11 or before) a new
+/// one, sealed with `key`, and says how many. Only its hash and its sealed form are written:
+/// the secret is in no page of the database, nor of its `-wal`.
+fn give_links(tx: &Connection, key: &Key) -> rusqlite::Result<usize> {
+    let ids: Vec<String> = tx
+        .prepare("SELECT id FROM threads WHERE link_hash IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in &ids {
+        let (hash, sealed, _) = crate::link::new(key, id);
+        tx.prepare_cached("UPDATE threads SET link_hash = ?2, link_enc = ?3 WHERE id = ?1")?
+            .execute(params![id, hash, sealed])?;
+    }
+    Ok(ids.len())
+}
+
 /// `meta.key_check`: set once `serve` has encrypted the database.
 pub fn key_check(conn: &Connection) -> Result<Option<Vec<u8>>> {
     Ok(conn
@@ -857,9 +903,15 @@ fn migrated(old: i64, opened: i64) -> Vec<String> {
                 .to_string(),
         );
     }
+    if old <= 10 {
+        lines.push(
+            "migrated the database from layout 10 to 11: note text and thread titles are \
+             encrypted"
+                .to_string(),
+        );
+    }
     lines.push(
-        "migrated the database from layout 10 to 11: note text and thread titles are encrypted"
-            .to_string(),
+        "migrated the database from layout 11 to 12: every thread has a read-only link".to_string(),
     );
     lines
 }
@@ -893,7 +945,7 @@ fn broken_thread_refs(tx: &Connection) -> Result<Vec<(String, i64, String)>> {
     Ok(out)
 }
 
-/// Why a command other than `serve` refuses a database of layout 5 to 10.
+/// Why a command other than `serve` refuses a database of layout 5 to 11.
 fn no_migration(path: &str, layout: Layout) -> String {
     format!(
         "database {path} has the layout of {}, which only `relevo serve` migrates (in place, \
@@ -912,8 +964,8 @@ pub enum Layout {
     /// This version's layout.
     Current,
     /// Layout 5 (relevo 0.1.0 to 0.2.x), 6 (relevo 0.3.x), 7 (relevo 0.4.x), 8 (development
-    /// builds of 0.5.0), 9 (relevo 0.5.x) or 10 (relevo 0.6.0 to 0.8.x): `relevo serve` migrates
-    /// it.
+    /// builds of 0.5.0), 9 (relevo 0.5.x), 10 (relevo 0.6.0 to 0.8.x) or 11 (relevo 0.9.x):
+    /// `relevo serve` migrates it.
     Migrates(i64),
 }
 
@@ -926,6 +978,7 @@ impl Layout {
             Layout::Migrates(7) => "relevo 0.4.x",
             Layout::Migrates(9) => "relevo 0.5.x",
             Layout::Migrates(10) => "relevo 0.6.0 to 0.8.x",
+            Layout::Migrates(11) => "relevo 0.9.x",
             Layout::Migrates(_) => "a development build of relevo 0.5.0 (before its release)",
             Layout::New | Layout::Current => "this relevo",
         }
@@ -2096,8 +2149,8 @@ mod tests {
                 .collect()
         };
         let line = |from, to| format!("migrated the database from layout {from} to {to}");
-        let from = |old: i64| -> Vec<String> { (old..11).map(|l| line(l, l + 1)).collect() };
-        for old in 5..=10 {
+        let from = |old: i64| -> Vec<String> { (old..12).map(|l| line(l, l + 1)).collect() };
+        for old in 5..=11 {
             assert_eq!(steps(old), from(old), "{old}");
         }
         assert!(migrated(7, 2)[0].contains("opened 2 closed threads"));
