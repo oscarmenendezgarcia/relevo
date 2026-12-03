@@ -634,6 +634,15 @@ test("relevo_link refuses in a turn a Relevo note started, and works in the pers
     await ext.session.userPrompt();
     assert.match(await ext.tool("relevo_link", { thread: mine }, work), /^Link to thread /);
     await ext.session.finishTurn();
+
+    // A run pi starts with a Relevo note first is a note's turn, however it came to start.
+    const start = (message: any) => ({ messageType: "custom", message, systemPromptOptions: { sections: {} } });
+    await ext.emit("before_agent_start", start({ customType: "relevo-request" }), ext.ctx(work, "tui"));
+    assert.match(await ext.tool("relevo_link", { thread: mine }, work), /^Link to thread /);
+    await ext.emit("before_agent_start", start({ customType: "relevo" }), ext.ctx(work, "tui"));
+    await assert.rejects(ext.tool("relevo_link", { thread: mine }, work), refused);
+    await ext.emit("agent_settled", { type: "agent_settled", aborted: false }, ext.ctx(work, "tui"));
+    assert.match(await ext.tool("relevo_link", { thread: mine }, work), /^Link to thread /);
   } finally {
     await ext.emit("session_shutdown", { reason: "quit" }, ext.ctx(work, "tui"));
   }

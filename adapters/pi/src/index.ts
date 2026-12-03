@@ -325,9 +325,10 @@ export function relevoExtension(options: Options = {}) {
     const shown = new Set<string>();
 
     /**
-     * Whether the turn that runs was started by a Relevo note (`flush` handed one over with `triggerTurn`), until
-     * it settles: relevo_link refuses to run in it. Set before the turn starts, so no tool call of it comes first;
-     * a turn of the person's that the note joins instead (pi was not idle after all) is refused too, the safe way.
+     * Whether the turn that runs was started by a Relevo note (`flush` handed one over with `triggerTurn`, or pi
+     * says a run starts with one: before_agent_start), until it settles: relevo_link refuses to run in it. Set
+     * before the turn starts, so no tool call of it comes first. What the person sends while it runs joins that
+     * same run, and is refused too, the safe way: they ask again once it settles.
      */
     let noteTurn = false;
     /** The last /relevo list of this session: what the numbers of relevo_send and relevo_thread refer to. */
@@ -914,6 +915,9 @@ export function relevoExtension(options: Options = {}) {
     } as any);
 
     pi.on("before_agent_start", async (event: any, ctx: any) => {
+      // A run whose first message is a Relevo note is a note's turn, however it came to start (another
+      // extension's run queued before it may have settled, and cleared the mark `flush` set).
+      if (event?.messageType === "custom" && event.message?.customType === "relevo") noteTurn = true;
       if (!configured()) return;
       const me = await whoami(client(ctx?.cwd ?? sessionCwd));
       event.systemPromptOptions.sections.relevo = systemSection(me);
