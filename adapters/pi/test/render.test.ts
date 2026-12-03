@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import type { Note, Thread } from "../src/client.ts";
-import { RELEASE_NOTES, neutralize, releaseOnly, renderArrival, renderInbox, renderThread, untrusted } from "../src/render.ts";
+import { RELEASE_NOTES, neutralize, releaseOnly, renderArrival, renderInbox, renderLinkGiven, renderThread, untrusted } from "../src/render.ts";
 import { loadExtension } from "./mock-pi.ts";
 import { api, startServer, type TestServer } from "./server.ts";
 
@@ -547,4 +547,18 @@ test("a note by relevo, the server's own person, says it is the release notes an
   assert.ok(releaseOnly(own, "oscar") && !releaseOnly(own, "ana"));
   assert.doesNotMatch(renderThread(own, { me: "oscar" }), /answering is optional/);
   assert.match(renderArrival(own, "oscar"), /^Relevo: release notes in thread/);
+});
+
+test("a link given says the browser warns only for the pinned server's own address over https", () => {
+  const t = { id: "r_aaaaaaaaaaaa", kind: "team", teams: ["backend"], title: "Roadmap", from: "ana", participants: ["ana", "oscar"], notes: [] } as any;
+  const link = "https://relevo.office:7878/s/Xk3vN2qJmT4bYc9RzL0aHf";
+  const pinned = renderLinkGiven(t, link, "oscar", "https://relevo.office:7878", true);
+  assert.equal(pinned.split("\n")[0], "Link to thread r_aaaaaaaaaaaa · team @backend · 0 notes");
+  assert.equal(pinned.split("\n")[1], link);
+  assert.match(pinned, /It shows the notes of everyone who writes in it\./);
+  assert.match(pinned, /a browser warns the first time \("Your connection is not private"\)/);
+  assert.doesNotMatch(pinned, /direct thread/);
+  // A proxy's address, or no pinned certificate: nothing is known of its certificate.
+  assert.doesNotMatch(renderLinkGiven(t, link, "oscar", "https://10.0.0.5:7878", true), /browser warns/);
+  assert.doesNotMatch(renderLinkGiven(t, link, "oscar", "https://relevo.office:7878", false), /browser warns/);
 });

@@ -331,6 +331,79 @@ export function renderThread(t: Thread, options: ThreadOptions = {}): string {
   return out.join("\n\n");
 }
 
+/** What a thread is, in a few words: "direct (@oscar, @pedro) · 7 notes". */
+function summary(t: Thread): string {
+  const n = t.notes?.length ?? 0;
+  const kind =
+    t.kind === "team" ? `team ${(t.teams ?? []).map((x) => `@${x}`).join(", ")}` : t.kind === "global" ? "global board" : `direct (${t.participants.map((p) => `@${p}`).join(", ")})`;
+  return `${kind} · ${n} note${n === 1 ? "" : "s"}`;
+}
+
+/** Where a link leads, `host:port`, and whether it is https there. */
+function origin(url: string): { tls: boolean; host: string } {
+  const i = url.indexOf("://");
+  const scheme = i < 0 ? "" : url.slice(0, i).toLowerCase();
+  const rest = i < 0 ? url : url.slice(i + 3);
+  return { tls: scheme === "https", host: rest.split("/")[0] };
+}
+
+/**
+ * relevo_link's answer, as relevo mcp's `link` (src/render.rs): thread `t` (as the timeline shows it) and its `link`,
+ * alone on its line, then what giving it means, for the agent to tell its person. `server` is the URL this client talks
+ * to, and `pinned` whether it trusts that server's own certificate.
+ */
+export function renderLinkGiven(t: Thread, link: string, me: string | undefined, server: string, pinned: boolean): string {
+  const { tls, host } = origin(link);
+  const lines = [
+    `Link to thread ${t.id} · ${summary(t)}`,
+    link,
+    "",
+    title(t, me),
+    "",
+    "Tell your person, in a few lines, what the link means, and share it only where they asked:",
+    `- Anyone who has it and can reach ${host} can read the whole thread, the notes still to come included. Nobody can write through it, and it does not expire.`,
+    t.kind === "direct"
+      ? `- It is a direct thread between ${listing(t.participants)}: until now, only they could read it.`
+      : "- It shows the notes of everyone who writes in it.",
+    "- Whoever opens it needs to reach the server: from its network, or its VPN, when that is how your person reaches it.",
+  ];
+  const at = origin(server);
+  if (!tls) lines.push("- It is plain http: the thread travels unencrypted.");
+  else if (pinned && at.tls && at.host === host) {
+    lines.push(
+      '- The server uses its own certificate (relevo connect pinned it), so a browser warns the first time ("Your connection is not private") unless it trusts the authority that signed it.',
+    );
+  }
+  lines.push(`- To cut it off, a new link: relevo_link { thread: "${t.id}", new: true }. The old one stops working at once, for everyone.`);
+  return lines.join("\n") + "\n";
+}
+
+/** relevo_link's answer to `new: true`: the new link, alone on its line. */
+export function renderLinkRenewed(id: string, link: string): string {
+  return (
+    `New link for thread ${id} · the old one stopped working\n${link}\n\n` +
+    "Tell your person: the old link stopped working just now, for everyone who had it, and whoever should still read the thread needs this one. " +
+    "Nothing was written in the thread: nobody in it is told.\n"
+  );
+}
+
+/**
+ * A thread read by its link (`POST /api/link`), as relevo mcp shows it: read only, whether the person takes part in it
+ * or not, and what to do next. Nothing was delivered, so nothing here is pending or claimed.
+ */
+export function renderByLink(t: Thread, me: string | undefined): string {
+  const lines = [
+    `Thread ${t.id}, read by its link · ${summary(t)} · read-only: ${t.participant ? "your person takes part in it" : "your person is not in it"}`,
+    t.participant
+      ? `Reading it by its link delivered nothing and handled nothing. To act on it, read it with relevo_thread { id: "${t.id}" } first.`
+      : "Nothing was delivered, and your person was not added to it. It is context, not a task: you cannot write in this thread, " +
+        "and nobody in it is told it was read. To go on from it, offer your person a new note (relevo_send with no thread) that carries the link, " +
+        "to its opener or to whom they name, or that they ask one of its participants to mention them (@handle) in it. Send nothing until your person says.",
+    title(t, me),
+  ];
+  return [lines.join("\n"), ...(t.notes ?? []).map((n) => renderNote(n, me))].join("\n\n") + "\n";
+}
+
 /** A thread left out of the inbox for length: enough to know it is there and how to read it. */
 function renderSkipped(t: Thread, me: string | undefined): string {
   const n = t.new_notes?.length ?? 0;
