@@ -503,6 +503,25 @@ async fn an_address_gets_60_pages_a_minute() {
 }
 
 #[tokio::test]
+async fn behind_a_proxy_on_loopback_each_visitor_gets_60_pages_a_minute() {
+    let t = team(true);
+    let (_, link) = thread(&t).await;
+    let open = |forwarded: &'static str| {
+        let (t, path) = (&t, path(&link));
+        async move {
+            t.open_through("GET", &path, "127.0.0.1:1", Some(forwarded))
+                .await
+                .status
+        }
+    };
+    for i in 0..60 {
+        assert_eq!(open("203.0.113.7").await, StatusCode::OK, "page {i}");
+    }
+    assert_eq!(open("203.0.113.7").await, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(open("203.0.113.8").await, StatusCode::OK);
+}
+
+#[tokio::test]
 async fn links_off_count_no_tries() {
     let t = team(false);
     let (_, link) = thread(&t).await;

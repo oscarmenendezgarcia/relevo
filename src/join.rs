@@ -91,21 +91,20 @@ fn address(peer: Option<IpAddr>, headers: &HeaderMap) -> IpAddr {
 
 /// The last address of `X-Forwarded-For` (every line of it, in order) that is not loopback; none
 /// when that entry is not an address (an IP address, or one with a port, as some proxies write).
+/// Lines are read from the last, and only as far as that entry: what a client wrote to its left,
+/// text or not, is never looked at.
 fn forwarded_for(headers: &HeaderMap) -> Option<IpAddr> {
-    let lines: Vec<&str> = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .map(|v| v.to_str().ok())
-        .collect::<Option<_>>()?;
-    for entry in lines.iter().rev().flat_map(|l| l.rsplit(',')) {
-        let entry = entry.trim();
-        let ip = entry
-            .parse::<IpAddr>()
-            .or_else(|_| entry.parse::<SocketAddr>().map(|a| a.ip()))
-            .ok()?
-            .to_canonical();
-        if !ip.is_loopback() {
-            return Some(ip);
+    for line in headers.get_all("x-forwarded-for").iter().rev() {
+        for entry in line.as_bytes().rsplit(|&b| b == b',') {
+            let entry = std::str::from_utf8(entry).ok()?.trim();
+            let ip = entry
+                .parse::<IpAddr>()
+                .or_else(|_| entry.parse::<SocketAddr>().map(|a| a.ip()))
+                .ok()?
+                .to_canonical();
+            if !ip.is_loopback() {
+                return Some(ip);
+            }
         }
     }
     None
@@ -823,6 +822,17 @@ mod tests {
         headers.insert(
             "x-forwarded-for",
             axum::http::HeaderValue::from_bytes(b"203.0.113.\xff").unwrap(),
+        );
+        assert_eq!(address(Some(at("::1")), &headers), at("::"));
+        // Bytes that are not text to the left of the proxy's entry are never read.
+        headers.insert(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(b"\xff\xfe, 203.0.113.7").unwrap(),
+        );
+        assert_eq!(address(Some(at("::1")), &headers), at("203.0.113.7"));
+        headers.append(
+            "x-forwarded-for",
+            axum::http::HeaderValue::from_bytes(b"\xff").unwrap(),
         );
         assert_eq!(address(Some(at("::1")), &headers), at("::"));
         // An entry the client wrote is never read past one that is not an address.
