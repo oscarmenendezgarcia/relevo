@@ -54,8 +54,8 @@ const STYLE: &str = include_str!("web/app.css");
 const MARK: &str = include_str!("../assets/brand/relevo-mark.svg");
 const FAVICON: &str = include_str!("../assets/brand/relevo-mark-small.svg");
 /// Geist, the page's one font, and its italic (assets/fonts/README.md).
-const FONT: &[u8] = include_bytes!("../assets/fonts/geist.woff2");
-const FONT_ITALIC: &[u8] = include_bytes!("../assets/fonts/geist-italic.woff2");
+pub(crate) const FONT: &[u8] = include_bytes!("../assets/fonts/geist.woff2");
+pub(crate) const FONT_ITALIC: &[u8] = include_bytes!("../assets/fonts/geist-italic.woff2");
 
 /// What every answer carries: nothing is kept, nothing runs or loads but this server's own
 /// files, nothing is framed, sniffed, told where it came from, or readable by another origin.

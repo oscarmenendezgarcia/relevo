@@ -698,6 +698,51 @@ async fn used_and_expired_codes_do_not_count_and_loopback_is_one_address() {
     );
 }
 
+/// Behind a proxy on this machine, the client is the address the proxy wrote last in
+/// `X-Forwarded-For`, as for thread links; from anywhere else that header is never read.
+#[tokio::test]
+async fn behind_a_proxy_on_loopback_visitors_count_apart_and_others_cannot_forge_it() {
+    let f = fixture();
+    let post = |peer: &'static str, forwarded: &'static str, code: String| {
+        let f = &f;
+        async move {
+            let headers: &[(&str, &str)] = &[("x-forwarded-for", forwarded)];
+            let body = json!({ "code": code });
+            f.call("POST", "/api/join", Some(body), Some(peer), headers)
+                .await
+                .0
+        }
+    };
+    for _ in 0..10 {
+        let status = post("127.0.0.1:1", "203.0.113.7", "ZZZZ-ZZZZ".into()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let code = f.invite("ana");
+    let status = post("[::1]:1", "198.51.100.1, 203.0.113.7", code.clone()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Another visitor behind the same proxy gets in.
+    assert_eq!(
+        post("127.0.0.1:1", "203.0.113.8", code).await,
+        StatusCode::OK
+    );
+
+    // From another address, a new forwarded address at every try changes nothing.
+    let names = [
+        "203.0.113.20",
+        "203.0.113.21",
+        "203.0.113.22",
+        "203.0.113.23",
+    ];
+    for i in 0..10 {
+        let status = post("10.0.0.9:1", names[i % 4], "ZZZZ-ZZZZ".into()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    let code = f.invite("bob");
+    let status = post("10.0.0.9:1", "203.0.113.30", code.clone()).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(post("10.0.0.10:1", "", code).await, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn past_the_ceiling_only_addresses_that_failed_are_refused() {
     let f = fixture();

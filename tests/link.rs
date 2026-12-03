@@ -367,12 +367,8 @@ async fn a_link_that_is_no_threads_and_a_wrong_body_are_refused() {
         )
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    // Reading is POST only, and the page of a link is not served yet.
+    // Reading is POST only (the page of a link is tests/share.rs's).
     let (status, _) = t.get("carl", "/api/link").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = t
-        .call(None, "GET", &format!("/s/{secret}"), Body::empty())
-        .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 

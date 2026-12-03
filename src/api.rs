@@ -63,6 +63,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/session", delete(end_session))
         .route("/api/dist/{name}", get(crate::dist::file))
         .merge(crate::join::routes())
+        .merge(crate::share::routes())
         .fallback(|| async { ApiError::not_found("no such route") })
         .method_not_allowed_fallback(|| async { ApiError::not_found("no such route") })
         .layer(axum::middleware::from_fn(no_head))

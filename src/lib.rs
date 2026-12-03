@@ -16,11 +16,13 @@ pub mod join;
 pub mod link;
 pub mod mcp;
 pub mod mention;
+pub mod page;
 pub mod release;
 pub mod render;
 pub mod serve;
 pub mod session;
 pub mod setup;
+pub mod share;
 pub mod statusline;
 pub mod timeline;
 pub mod tls;
@@ -54,6 +56,10 @@ pub struct App {
     waits: Mutex<HashMap<String, usize>>,
     /// The tries at invitation codes that do not exist (`crate::join`).
     join_tries: Mutex<join::Tries>,
+    /// The tries at thread links that do not work, and the pages of links that do, by address
+    /// (`crate::share`).
+    link_tries: Mutex<join::Tries>,
+    link_opens: Mutex<share::Opens>,
     /// The address thread links start with (`crate::link`), set once links are on; unset, they
     /// are off.
     links: OnceLock<String>,
@@ -93,7 +99,9 @@ impl App {
             dist,
             news: Mutex::new(HashMap::new()),
             waits: Mutex::new(HashMap::new()),
-            join_tries: Mutex::default(),
+            join_tries: Mutex::new(join::Tries::new("invitation codes")),
+            link_tries: Mutex::new(join::Tries::new("thread links")),
+            link_opens: Mutex::default(),
             links: OnceLock::new(),
         })
     }
