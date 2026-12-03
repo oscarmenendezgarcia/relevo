@@ -1,9 +1,9 @@
 #!/bin/sh
 # Makes layout11.sql and layout11-tokens.json, next to this script: a database of layout 11, as
-# relevo 0.9.0 made it, through its CLI and HTTP API, for the migration test (tests/migrate.rs):
-# notes and thread titles encrypted with a throwaway key (its hex is in the JSON), and threads
-# without a link, which layout 12 gives them. Run it with a binary of 0.9.0 (a build of main
-# before layout 12, 2428141, until 0.9.0 is released):
+# a development build of 0.9.0 made it, through its CLI and HTTP API, for the migration test
+# (tests/migrate.rs): notes and thread titles encrypted with a throwaway key (its hex is in the
+# JSON), and threads without a link, which layout 12 gives them. No release made layout 11 (0.9.0
+# came out at layout 12): run it with a build of main before layout 12, 2428141:
 #
 #   git worktree add /tmp/layout11-src 2428141 && cargo build --manifest-path /tmp/layout11-src/Cargo.toml
 #   tests/fixtures/make-layout11.sh /tmp/layout11-src/target/debug/relevo

@@ -147,7 +147,7 @@ def _private_turn() -> bool:
 
 
 NO_LINK = ("LINKS_OFF: this server gives no link: thread links are turned off on it (an admin setting), or it is "
-           "older than relevo 0.10.0.")
+           "older than relevo 0.9.0.")
 
 
 class _NoLink(Exception):
@@ -155,7 +155,7 @@ class _NoLink(Exception):
 
 
 def _old_server(call):
-    """A server before 0.10.0 has no link routes, and its "no such route" would read as "no such link"."""
+    """A server before 0.9.0 has no link routes, and its "no such route" would read as "no such link"."""
     try:
         return call()
     except client.RelevoError as exc:

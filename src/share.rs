@@ -258,8 +258,8 @@ fn read(conn: &Connection, app: &App, thread: &str) -> rusqlite::Result<Shown> {
     })
 }
 
-/// What a note shows of its text. The secret filter (0.9, not written yet) goes here: it will
-/// hide what looks like a key or a password before the page renders the note.
+/// What a note shows of its text. A filter of secrets (a later version, not written yet) would go
+/// here: it would hide what looks like a key or a password before the page renders the note.
 fn shown_text(text: &str) -> &str {
     text
 }
