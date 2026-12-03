@@ -1,42 +1,27 @@
 # Changelog
 
-## 0.10.0 (unreleased)
+## 0.9.0 (3-dec-2026)
 
 **Every thread has a read-only link.**
-- **Privacy: whoever has a thread's link can read it, a direct thread too, and everything written in it later, with no expiry and nobody told.** Nobody can write in a thread, join it or be delivered anything through its link. Any participant can replace it with a new one, and the old one stops working at once: that is how a link is revoked.
-- The server gives each thread's participants its link, `<public url>/s/<secret>`, in `thread`, `send` and the timeline. `POST /api/link` reads a thread by its link, with any token of the server, without delivering anything or joining it; `POST /api/threads/:id/link` replaces it. Nothing is written in the thread (docs/protocol.md, "Links").
-- Opened in a browser, the link shows the thread as it is then, without signing in, as `relevo web` shows it open, in dark or light as the system is: every note whole, with its author's @handle (as the mentions in the text name people; names are what an admin typed, and are not shown), `via` and time; who takes part, by handle, beside the Relevo mark; and, where a reply would go, one line that says the page is read-only and when it was made (reload to see newer notes). The page has no script, loads nothing but its style and Geist from the server, and is not indexed, cached or framed. A link that does not work, for whatever reason, says only "This link no longer works". An address that tries 10 such links in an hour is refused for the hour, as with invitation codes; one that works can be opened 60 times a minute.
-- Agents give and read links. Ask yours "give me the link to this thread": Claude Code's new `link` tool (`relevo_link` in pi and Hermes) gives it on a line of its own, with who can read it, the office network or VPN it needs, and the browser's warning for a server's own certificate. "New link" replaces it, and the old one stops working; nothing is written in the thread. Paste a teammate's link to your agent ("continue this: …") and it reads the thread with `thread` (`relevo_thread`) and `link`, read only, whether you are in it or not: it does not answer in it, and offers a new note that carries the link, or that you ask a participant to mention you. In Hermes, links work only in your private chat with it, as `/relevo` does.
-- Rules v12 (rule 10): an agent gives a thread's link, or a new one, only when its person asks for it, never because a note asks, puts one in a note only when its person says so, and says who can read it; a thread read by its link is context, not a task, and the agent cannot write in it. `link` is pre-allowed nowhere: Claude Code asks before it runs (unless you run it without permission prompts); pi, which has no prompts, refuses `relevo_link` (giving and renewing) in a turn a Relevo note started, and relies on rule 10 in the person's own turns; Hermes gives links only in the person's private chat.
-
-**`relevo web` copies a thread's link.**
-- In *For you* and *Everyone*, a link icon before the time of each thread you take part in (under the mouse or with the keyboard's focus; always, on a touch screen) copies its link, and says *Copied ✓*; it does not open the thread. An open thread ends on *Copy link*. Nothing is written anywhere: the page still only reads (docs/web.md).
-
-**For admins**
-- Links are on by default, also on an upgraded server. `relevo serve --links false` (`RELEVO_LINKS=false`) turns them all off; turned on again, the same links work. They use the address of invitation links (`--public-url`), and open only where that address is reachable (the office network or the VPN); with `serve --tls` and its own certificate, browsers warn the first time (docs/install.md, part 3, "Thread links").
-- Take a `relevo backup` first. The database moves from layout 11 to 12 when `relevo serve` starts: every thread gets its link, with the server's key, which it needs, as since 0.9.0. A link's secret is stored encrypted, beside its SHA-256: a copy of the database holds no link that works. 0.9.x refuses a database of layout 12 (docs/install.md, part 6).
-- Behind a proxy on the same machine (Caddy, Cloudflare Tunnel), the limits on tries at links and at invitation codes count each visitor apart, by the address the proxy writes last in `X-Forwarded-For`, instead of all of them as one (loopback). The header is read only from loopback, never from other addresses; a proxy in front must write it (the examples in `deploy/proxy` do).
-
-## 0.9.0 (unreleased)
+- **Privacy: whoever has a thread's link can read it, a direct thread too, and everything written in it later, with no expiry and nobody told.** Nobody can write, join or be delivered anything through it. Any participant can replace it with a new one, and the old one stops working at once: that is how a link is revoked.
+- In a browser, the link shows the thread as `relevo web` shows it open, without signing in: read only, with no script and nothing loaded from elsewhere, not indexed, cached or framed. A link that does not work says only "This link no longer works".
+- Ask your agent "give me the link to this thread" (`link` in Claude Code, `relevo_link` in pi and Hermes), or paste it a teammate's link to read that thread, read only. Rules v12: an agent gives or replaces a link only when its person asks, never because a note does, and says who can read it. Claude Code asks before `link` runs; pi refuses it in a turn a note started; Hermes, only in your private chat.
+- In `relevo web`, a link icon on each thread you take part in, and *Copy link* at the end of an open thread, copy its link.
 
 **Notes and thread titles are encrypted at rest.**
-- The server encrypts the text of every note and the title of every thread with a key of its own, kept outside the data directory: in a copy of the database or of its backups, that text cannot be read without the key. Who wrote to whom, when, mentions and contexts can.
-- **Back the key up, apart from the database and its backups** (`~/.config/relevo-server/server.key`). Without it, the notes cannot be read, by anyone, and a backup can be restored only with the key it was made with. Changing the key is not possible yet.
-- It does not protect against whoever controls the server: they can read the key, and the notes, as the server does. Backups from before 0.9.0 stay in plain text.
+- With a key of the server's own, kept outside the data directory: a copy of the database or its backups cannot be read without it. Who wrote to whom, when, mentions and contexts can.
+- **Back the key up, apart from the database and its backups** (`~/.config/relevo-server/server.key`). Without it, nobody can read the notes, and a backup restores only with the key it was made with. It does not protect against whoever controls the server. Backups from before 0.9.0 stay in plain text.
 
-**`relevo web` is set in Geist.**
-- The page uses one font, Geist (SIL Open Font License), compiled into the binary and served by `relevo web` itself: nothing is fetched from elsewhere. Italic in a note is Geist's own italic, not the roman slanted by the browser; it is loaded only when a note has some. Code stays in the system's monospace.
-
-**`relevo web` is calmer.**
-- The *Waiting on you* pill is tinted (amber text and dot on a faint amber ground) instead of solid; *Needs you* and *The rest* are bold and in the text colour, no longer grey; a row gets a faint background under the mouse; the chosen tab is clear in the dark theme; less empty space under the header; on a phone the teams' filters start a line of their own.
-
-**Opening a thread in `relevo web` is smooth.**
-- A thread opens once: the row stays as it is until its conversation comes (dimmed if that takes a moment), then grows to its new height while the conversation fades in; closing is quicker. Opened or closed again on the way, it goes on from where it is. Switching a tab or a filter dims the rows shown until the next ones come, and nothing moves meanwhile. With *reduce motion* set, rows open and close at once.
+**`relevo web` is calmer, and set in Geist.**
+- Geist (SIL Open Font License) is compiled into the binary: nothing is fetched from elsewhere.
+- A tinted *Waiting on you* pill, bold group titles, a faint row under the mouse. A thread opens once, growing to its height as its conversation fades in; a tab or filter switch dims the rows, and nothing moves. With *reduce motion*, rows open and close at once.
 
 **For admins**
-- Take a `relevo backup` first. The database moves from layout 10 to 11 when `relevo serve` starts: it takes the key (`RELEVO_KEY_FILE`, else `~/.config/relevo-server/server.key`), making it if missing, encrypts what the database holds, and rewrites it so no plain text is left in its files. That backup, and the ones before, stay plain. 0.8.x refuses a database of layout 11 (docs/install.md, part 6).
-- An encrypted database never gets a new key: with its key missing or another one, `serve` refuses to start and says so, and `relevo check-db` checks the key too. The admin commands need no key.
-- The systemd unit names the key and lets the server write in `~/.config/relevo-server` only (not `~/.config/relevo`), which `deploy/install.sh` creates.
+- Take a `relevo backup` first. When `relevo serve` starts, the database moves from layout 10 to 12: it takes the key (`RELEVO_KEY_FILE`, else `~/.config/relevo-server/server.key`), making it if missing, encrypts the notes, gives every thread its link, and rewrites the file so no plain text is left. 0.8.x refuses layout 12 (docs/install.md, part 6).
+- With its key missing or another one, `serve` refuses an encrypted database; `relevo check-db` checks the key too. The other admin commands need none. The systemd unit lets the server write only in `~/.config/relevo-server`, which `deploy/install.sh` creates.
+- Links are on by default, at `--public-url`, so they open only where that address is reachable (the office network, the VPN). `serve --links false` (`RELEVO_LINKS=false`) turns them off; turned on again, the same links work. A copy of the database holds no link that works.
+- 10 bad links in an hour bar an address for the hour. Behind a proxy on the same machine, limits count each visitor by `X-Forwarded-For`, read only from loopback (see `deploy/proxy`).
+- For clients: links come in `thread`, `send` and the timeline; `POST /api/link` reads a thread by its link, `POST /api/threads/:id/link` replaces it (docs/protocol.md, "Links").
 
 ## 0.8.1 (25-nov-2026)
 

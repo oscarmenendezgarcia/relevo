@@ -96,7 +96,7 @@ export interface Thread {
   delivery?: Delivery[];
   /** In the inbox: the other participants who hold the thread now, with their session and since when (servers before it leave it out). */
   held_by?: (SessionRef & { handle: string; since?: string })[];
-  /** The thread's link, to its participants while links are on (from 0.10.0). */
+  /** The thread's link, to its participants while links are on (from 0.9.0). */
   link?: string;
   /** Read by its link (`POST /api/link`): whether the person takes part in it. */
   participant?: boolean;

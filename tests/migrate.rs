@@ -3,7 +3,7 @@
 //! relevo 0.4.4 (`tests/fixtures/make-layout7.sh`), of layout 8, made by a development build of
 //! 0.5.0 (`tests/fixtures/make-layout8.sh`), of layout 9, made by relevo 0.5.0
 //! (`tests/fixtures/make-layout9.sh`), of layout 10, made by relevo 0.8.1
-//! (`tests/fixtures/make-layout10.sh`), and of layout 11, made by a build of 0.9.0
+//! (`tests/fixtures/make-layout10.sh`), and of layout 11, made by a development build of 0.9.0
 //! (`tests/fixtures/make-layout11.sh`), migrated in place when this version first opens them, then
 //! used through the HTTP router.
 
@@ -696,7 +696,11 @@ fn only_serve_migrates_and_checking_writes_nothing() {
         ),
         (9, layout9, "relevo 0.5.x"),
         (10, layout10, "relevo 0.6.0 to 0.8.x"),
-        (11, layout11, "relevo 0.9.x"),
+        (
+            11,
+            layout11,
+            "a development build of relevo 0.9.0 (before its release)",
+        ),
     ] {
         let path = dir.0.join(format!("{version}.db"));
         let path = path.to_str().unwrap();

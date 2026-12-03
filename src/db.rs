@@ -358,9 +358,9 @@ pub const CLAIM_LAPSE_SECS: i64 = 15 * 60;
 
 /// The layout of `SCHEMA`, kept in SQLite's `user_version`. A database of layout 5 (relevo 0.1.0
 /// to 0.2.x), 6 (relevo 0.3.x), 7 (relevo 0.4.x), 8 (development builds of 0.5.0), 9 (relevo
-/// 0.5.x), 10 (relevo 0.6.0 to 0.8.x) or 11 (relevo 0.9.x) is migrated in place (`MIGRATE_FROM_5`
-/// to `MIGRATE_FROM_11`, then `OPEN_CLOSED`, then `server_key` and `give_links`), by `relevo serve`
-/// only; any other layout is refused, never half-updated (`CREATE TABLE IF NOT EXISTS` would skip
+/// 0.5.x), 10 (relevo 0.6.0 to 0.8.x) or 11 (development builds of 0.9.0) is migrated in place
+/// (`MIGRATE_FROM_5` to `MIGRATE_FROM_11`, then `OPEN_CLOSED`, then `server_key` and
+/// `give_links`), by `relevo serve` only; any other layout is refused, never half-updated (`CREATE TABLE IF NOT EXISTS` would skip
 /// the old tables and fail on their missing columns). Layout 11 changes no table: its note text
 /// and thread titles are encrypted (`crypto`), which no version before it can read. Layout 12
 /// gives every thread its link (`link`).
@@ -964,8 +964,8 @@ pub enum Layout {
     /// This version's layout.
     Current,
     /// Layout 5 (relevo 0.1.0 to 0.2.x), 6 (relevo 0.3.x), 7 (relevo 0.4.x), 8 (development
-    /// builds of 0.5.0), 9 (relevo 0.5.x), 10 (relevo 0.6.0 to 0.8.x) or 11 (relevo 0.9.x):
-    /// `relevo serve` migrates it.
+    /// builds of 0.5.0), 9 (relevo 0.5.x), 10 (relevo 0.6.0 to 0.8.x) or 11 (development builds
+    /// of 0.9.0): `relevo serve` migrates it.
     Migrates(i64),
 }
 
@@ -978,7 +978,7 @@ impl Layout {
             Layout::Migrates(7) => "relevo 0.4.x",
             Layout::Migrates(9) => "relevo 0.5.x",
             Layout::Migrates(10) => "relevo 0.6.0 to 0.8.x",
-            Layout::Migrates(11) => "relevo 0.9.x",
+            Layout::Migrates(11) => "a development build of relevo 0.9.0 (before its release)",
             Layout::Migrates(_) => "a development build of relevo 0.5.0 (before its release)",
             Layout::New | Layout::Current => "this relevo",
         }

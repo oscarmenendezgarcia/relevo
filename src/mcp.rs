@@ -495,13 +495,13 @@ const NOT_CONNECTED: &str = "**Relevo isn't connected on this machine.** Ask you
 
 /// What `link` says when a thread of the person's comes without one.
 const NO_LINK: &str = "LINKS_OFF: this server gives no link: thread links are turned off on it \
-                       (an admin setting), or it is older than relevo 0.10.0.";
+                       (an admin setting), or it is older than relevo 0.9.0.";
 
 /// What `link` says when it is given a link in place of a thread.
 const NOT_AN_ID: &str = "That is a thread's link, not its id: read it with thread(link=…), whose \
                          answer names the thread's id, then ask for its link with that id.";
 
-/// A failed link route as a tool error: a server before 0.10.0 has no such route, and says so in
+/// A failed link route as a tool error: a server before 0.9.0 has no such route, and says so in
 /// words that would read as "no such link".
 fn link_error(e: Error) -> String {
     match &e {
