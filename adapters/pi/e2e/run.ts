@@ -51,14 +51,15 @@ try {
   assert.doesNotMatch(run.stderr, /extension error|Failed to load extension/i, run.stderr.slice(-1000));
   const seen = await api(server, ana, "GET", `/api/threads/${first.thread}`);
   const oscarDelivery = seen.delivery.find((d: any) => d.handle === "oscar");
-  assert.equal(oscarDelivery.by?.label, "pi e2e", "relevo_inbox delivered ana's note to the pi session");
+  // Teammates see the agent that wrote (pi sends Relevo-Agent: pi); the token label "pi e2e" is the admin's.
+  assert.equal(oscarDelivery.by?.label, "pi", "relevo_inbox delivered ana's note to the pi session");
   assert.equal(oscarDelivery.by?.context, "relevo-demo@main", "context from git");
-  const answer = seen.notes.find((n: any) => n.author === "oscar" && n.via === "pi e2e");
+  const answer = seen.notes.find((n: any) => n.author === "oscar" && n.via === "pi");
   assert.ok(answer, "relevo_send answered in ana's thread");
   // Answering handled it: the RPC session below starts with nothing pending.
   const pending = (await api(server, oscar, "GET", "/api/inbox?all=1", undefined, "e2e-checker")).threads.filter((t: any) => t.pending);
   assert.deepEqual(pending, [], "nothing is left pending for oscar");
-  console.log(`print run ok: inbox delivered ${first.thread} in relevo-demo@main; send answered in it via "pi e2e"`);
+  console.log(`print run ok: inbox delivered ${first.thread} in relevo-demo@main; send answered in it via "pi"`);
 
   // 2. RPC mode, idle until a note arrives.
   const child = spawn(pi, [...base, "--mode", "rpc"], { cwd: work, env, stdio: ["pipe", "pipe", "pipe"] });
