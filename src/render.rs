@@ -492,8 +492,8 @@ pub fn link_given(t: &Value, link: &str, me: Option<&str>, server: &str, pinned:
     }
     let _ = writeln!(
         out,
-        "- To cut it off, a new link: link(thread=\"{id}\", new=true). The old one stops working \
-         at once, for everyone."
+        "- If the link reaches someone it shouldn't, ask for a new one: link(thread=\"{id}\", \
+         new=true). The old one stops working at once, for everyone."
     );
     out
 }
