@@ -374,7 +374,7 @@ export function renderLinkGiven(t: Thread, link: string, me: string | undefined,
       '- The server uses its own certificate (relevo connect pinned it), so a browser warns the first time ("Your connection is not private") unless it trusts the authority that signed it.',
     );
   }
-  lines.push(`- To cut it off, a new link: relevo_link { thread: "${t.id}", new: true }. The old one stops working at once, for everyone.`);
+  lines.push(`- If the link reaches someone it shouldn't, ask for a new one: relevo_link { thread: "${t.id}", new: true }. The old one stops working at once, for everyone.`);
   return lines.join("\n") + "\n";
 }
 
