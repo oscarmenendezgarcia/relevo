@@ -595,7 +595,7 @@ if (typeof document !== 'undefined') {
   function avatar(handle, system) {
     if (system) {
       const mark = el('img', 'av system');
-      mark.src = '/mark.svg';
+      mark.src = document.querySelector('header .mark').src;
       mark.alt = '';
       mark.setAttribute('aria-hidden', 'true');
       return mark;

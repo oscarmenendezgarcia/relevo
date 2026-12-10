@@ -19,7 +19,7 @@ use std::collections::HashSet;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -35,6 +35,7 @@ use axum::routing::get;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::client::{Client, Error};
 use crate::config;
@@ -57,10 +58,63 @@ const FAVICON: &str = include_str!("../assets/brand/relevo-mark-small.svg");
 pub(crate) const FONT: &[u8] = include_bytes!("../assets/fonts/geist.woff2");
 pub(crate) const FONT_ITALIC: &[u8] = include_bytes!("../assets/fonts/geist-italic.woff2");
 
-/// What every answer carries: nothing is kept, nothing runs or loads but this server's own
-/// files, nothing is framed, sniffed, told where it came from, or readable by another origin.
-const SECURITY_HEADERS: [(&str, &str); 7] = [
-    ("cache-control", "no-store"),
+/// The page's files, by the name the page and its style give them.
+const ASSETS: [&str; 6] = [
+    "app.js",
+    "app.css",
+    "mark.svg",
+    "favicon.svg",
+    "geist.woff2",
+    "geist-italic.woff2",
+];
+
+/// The version of the page's files: the start of a SHA-256 of them all. The page and its style
+/// name every file with it (`/app.css?v=…`), so a browser may keep them: a new build that changes
+/// any of them names them all anew.
+static VERSION: LazyLock<String> = LazyLock::new(|| {
+    let mut hash = Sha256::new();
+    for part in [
+        SCRIPT.as_bytes(),
+        STYLE.as_bytes(),
+        MARK.as_bytes(),
+        FAVICON.as_bytes(),
+        FONT,
+        FONT_ITALIC,
+    ] {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    hash.finalize()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+});
+
+/// The page and its style as served: each of the page's files named with `VERSION`.
+static PAGE: LazyLock<String> = LazyLock::new(|| versioned(INDEX));
+static STYLE_SERVED: LazyLock<String> = LazyLock::new(|| versioned(STYLE));
+
+/// `text` with every `/<file>"` and `/<file>)` of `ASSETS` given the query `?v=<VERSION>`.
+fn versioned(text: &str) -> String {
+    let mut text = text.to_string();
+    for file in ASSETS {
+        for end in ['"', ')'] {
+            text = text.replace(
+                &format!("/{file}{end}"),
+                &format!("/{file}?v={}{end}", *VERSION),
+            );
+        }
+    }
+    text
+}
+
+/// How long a browser may keep a file of the page asked for with the current `VERSION`: a
+/// year, without asking again. Everything else, the page and the API included, is `no-store`.
+const KEEP: &str = "max-age=31536000, immutable";
+
+/// What every answer carries besides `Cache-Control`: nothing runs or loads but this server's
+/// own files, nothing is framed, sniffed, told where it came from, or readable by another origin.
+const SECURITY_HEADERS: [(&str, &str); 6] = [
     (
         "content-security-policy",
         "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; \
@@ -210,7 +264,7 @@ pub fn router(web: Arc<Web>) -> Router {
     Router::new()
         .route(
             "/",
-            get(|| async { asset("text/html; charset=utf-8", INDEX) }),
+            get(|| async { asset("text/html; charset=utf-8", PAGE.as_str()) }),
         )
         .route(
             "/app.js",
@@ -218,7 +272,7 @@ pub fn router(web: Arc<Web>) -> Router {
         )
         .route(
             "/app.css",
-            get(|| async { asset("text/css; charset=utf-8", STYLE) }),
+            get(|| async { asset("text/css; charset=utf-8", STYLE_SERVED.as_str()) }),
         )
         .route("/mark.svg", get(|| async { asset("image/svg+xml", MARK) }))
         .route(
@@ -257,10 +311,17 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// Whether `uri` asks for one of the page's files with the current `VERSION`.
+fn is_current_asset(uri: &Uri) -> bool {
+    let file = uri.path().strip_prefix('/').unwrap_or_default();
+    ASSETS.contains(&file) && uri.query() == Some(format!("v={}", *VERSION).as_str())
+}
+
 /// Checks `Host`, `Origin` and, for the API, the key, and refuses every method but GET; then adds the security headers to the
 /// answer, refusal or not.
 async fn guard(State(web): State<Arc<Web>>, req: Request, next: Next) -> Response {
     let checked = check(&web, &req);
+    let keep = is_current_asset(req.uri());
     if checked.is_ok() && req.uri().path().starts_with("/api/") {
         // The page has the key: the launcher is not needed any more.
         web.drop_launcher();
@@ -288,7 +349,13 @@ async fn guard(State(web): State<Arc<Web>>, req: Request, next: Next) -> Respons
         }
         Err(why) => refused(StatusCode::FORBIDDEN, "FORBIDDEN", why),
     };
+    let cache = if keep && res.status() == StatusCode::OK {
+        KEEP
+    } else {
+        "no-store"
+    };
     let headers = res.headers_mut();
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     for (name, value) in SECURITY_HEADERS {
         headers.insert(
             HeaderName::from_static(name),
@@ -733,7 +800,8 @@ mod tests {
         assert!(!SCRIPT.contains("=== 'relevo'"));
         assert!(SCRIPT.contains("avatar(t.from, first.system)"));
         assert_eq!(SCRIPT.matches("avatar(n.author, n.system)").count(), 2);
-        assert!(SCRIPT.contains("mark.src = '/mark.svg';"));
+        // The header's own mark, so it is the file of this version the browser already keeps.
+        assert!(SCRIPT.contains("mark.src = document.querySelector('header .mark').src;"));
         assert!(rule(".av.system {").contains("background: none"));
     }
 
@@ -754,6 +822,33 @@ mod tests {
             assert!(face.contains(&format!("font-style: {style};")), "{face}");
             assert!(face.contains("font-weight: 400 700;"), "{face}");
             assert!(face.contains("font-display: swap"), "{face}");
+        }
+    }
+
+    /// The page and its style name every file of the page with the current version, and nothing
+    /// without it: a browser keeps only what the version names.
+    #[test]
+    fn the_page_names_its_files_with_the_version() {
+        assert_eq!(VERSION.len(), 12);
+        let v = format!("?v={}", *VERSION);
+        for file in [
+            "app.js",
+            "app.css",
+            "favicon.svg",
+            "mark.svg",
+            "geist.woff2",
+        ] {
+            assert!(PAGE.contains(&format!("\"/{file}{v}\"")), "{file}");
+        }
+        for file in ["geist.woff2", "geist-italic.woff2"] {
+            assert!(STYLE_SERVED.contains(&format!("url(/{file}{v})")), "{file}");
+        }
+        for text in [PAGE.as_str(), STYLE_SERVED.as_str()] {
+            for file in ASSETS {
+                for end in ['"', ')'] {
+                    assert!(!text.contains(&format!("/{file}{end}")), "{file}{end}");
+                }
+            }
         }
     }
 
