@@ -66,8 +66,25 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(crate::share::routes())
         .fallback(|| async { ApiError::not_found("no such route") })
         .method_not_allowed_fallback(|| async { ApiError::not_found("no such route") })
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            retention_gate,
+        ))
         .layer(axum::middleware::from_fn(no_head))
         .with_state(app)
+}
+
+/// The lazy retention pass on the way out (`crate::retention`): with `--retain-days`, a request
+/// arriving is what runs the pass, at most once an hour. After the request, so that writing into a
+/// thread that had reached its retention is itself what keeps it; and never a reason to fail one.
+async fn retention_gate(
+    State(app): State<Arc<App>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let res = next.run(req).await;
+    crate::retention::maybe_sweep(&app);
+    res
 }
 
 /// axum answers HEAD by running the GET and dropping the body: on `/api/inbox` that would

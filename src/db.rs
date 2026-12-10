@@ -241,7 +241,8 @@ CREATE TABLE IF NOT EXISTS thread_closes (
 -- the address it serves at, for invitation links (`public_url`, `tls_pin`, `tls_fingerprint`,
 -- `tls_port`: see `set_public`). Layout 8 brings it (a database of layout 7 gets it as it migrates).
 -- `key_check` says which key encrypted the database (`crypto`; set by `serve`, see `server_key`),
--- and `scrub_pending` that it is still to be rewritten since (see `scrub`).
+-- `scrub_pending` that it is still to be rewritten since (see `scrub`), and `retention_at` when
+-- `serve --retain-days` last deleted the threads that had aged out (`retention`).
 CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
