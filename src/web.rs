@@ -58,14 +58,14 @@ const FAVICON: &str = include_str!("../assets/brand/relevo-mark-small.svg");
 pub(crate) const FONT: &[u8] = include_bytes!("../assets/fonts/geist.woff2");
 pub(crate) const FONT_ITALIC: &[u8] = include_bytes!("../assets/fonts/geist-italic.woff2");
 
-/// The page's files, by the name the page and its style give them.
-const ASSETS: [&str; 6] = [
-    "app.js",
-    "app.css",
-    "mark.svg",
-    "favicon.svg",
-    "geist.woff2",
-    "geist-italic.woff2",
+/// The page's files, by the name the page and its style give them, as they are compiled in.
+const ASSETS: [(&str, &[u8]); 6] = [
+    ("app.js", SCRIPT.as_bytes()),
+    ("app.css", STYLE.as_bytes()),
+    ("mark.svg", MARK.as_bytes()),
+    ("favicon.svg", FAVICON.as_bytes()),
+    ("geist.woff2", FONT),
+    ("geist-italic.woff2", FONT_ITALIC),
 ];
 
 /// The version of the page's files: the start of a SHA-256 of them all. The page and its style
@@ -73,14 +73,7 @@ const ASSETS: [&str; 6] = [
 /// any of them names them all anew.
 static VERSION: LazyLock<String> = LazyLock::new(|| {
     let mut hash = Sha256::new();
-    for part in [
-        SCRIPT.as_bytes(),
-        STYLE.as_bytes(),
-        MARK.as_bytes(),
-        FAVICON.as_bytes(),
-        FONT,
-        FONT_ITALIC,
-    ] {
+    for (_, part) in ASSETS {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
     }
@@ -97,7 +90,7 @@ static STYLE_SERVED: LazyLock<String> = LazyLock::new(|| versioned(STYLE));
 /// `text` with every `/<file>"` and `/<file>)` of `ASSETS` given the query `?v=<VERSION>`.
 fn versioned(text: &str) -> String {
     let mut text = text.to_string();
-    for file in ASSETS {
+    for (file, _) in ASSETS {
         for end in ['"', ')'] {
             text = text.replace(
                 &format!("/{file}{end}"),
@@ -314,7 +307,8 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 /// Whether `uri` asks for one of the page's files with the current `VERSION`.
 fn is_current_asset(uri: &Uri) -> bool {
     let file = uri.path().strip_prefix('/').unwrap_or_default();
-    ASSETS.contains(&file) && uri.query() == Some(format!("v={}", *VERSION).as_str())
+    ASSETS.iter().any(|(name, _)| *name == file)
+        && uri.query() == Some(format!("v={}", *VERSION).as_str())
 }
 
 /// Checks `Host`, `Origin` and, for the API, the key, and refuses every method but GET; then adds the security headers to the
@@ -844,7 +838,7 @@ mod tests {
             assert!(STYLE_SERVED.contains(&format!("url(/{file}{v})")), "{file}");
         }
         for text in [PAGE.as_str(), STYLE_SERVED.as_str()] {
-            for file in ASSETS {
+            for (file, _) in ASSETS {
                 for end in ['"', ')'] {
                     assert!(!text.contains(&format!("/{file}{end}")), "{file}{end}");
                 }
