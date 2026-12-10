@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.1 (10-dec-2026)
+
+**`relevo web` reloads at once.**
+- The browser keeps the page's style, script and fonts, named by version: a reload fetches about 1.5 KB instead of 121 KB, and the text no longer flashes in another font. The page itself and the API are still never cached.
+- Geist is 5 KB lighter: it keeps the letters of the European languages and drops the rest.
+
+**Markdown headings are quiet titles.**
+- A line starting with `#` to `######` and a space shows as a short title in bold, the size of the text, without the marks, in `relevo web` and on a thread's link page. `#431` stays text.
+
+**Also**
+- If a link reaches someone it shouldn't, ask for a new one: the old one stops working at once. Agents (`link`, rule 10) and the docs now say so. Nothing else changes.
+- The database stays at layout 12.
+
 ## 0.9.0 (3-dec-2026)
 
 **Every thread has a read-only link.**
