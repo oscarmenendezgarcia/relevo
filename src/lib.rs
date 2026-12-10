@@ -19,6 +19,7 @@ pub mod mention;
 pub mod page;
 pub mod release;
 pub mod render;
+pub mod retention;
 pub mod serve;
 pub mod session;
 pub mod setup;
@@ -63,6 +64,9 @@ pub struct App {
     /// The address thread links start with (`crate::link`), set once links are on; unset, they
     /// are off.
     links: OnceLock<String>,
+    /// How old a thread's last note must be for the server to delete it (`crate::retention`), set
+    /// by `serve --retain-days`; unset, nothing is ever deleted.
+    retention: OnceLock<retention::Retention>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +107,7 @@ impl App {
             link_tries: Mutex::new(join::Tries::new("thread links")),
             link_opens: Mutex::default(),
             links: OnceLock::new(),
+            retention: OnceLock::new(),
         })
     }
 
@@ -120,6 +125,18 @@ impl App {
     /// The address thread links start with, when they are on.
     pub fn links(&self) -> Option<&str> {
         self.links.get().map(String::as_str)
+    }
+
+    /// Turns retention on: a thread whose last note is older than `days` days is deleted, with
+    /// everything the server keeps about it (`crate::retention`). `serve` does this once, for
+    /// `--retain-days`; only the first call counts.
+    pub fn retention_on(&self, days: i64) {
+        let _ = self.retention.set(retention::Retention::new(days));
+    }
+
+    /// What retention is, when it is on.
+    pub fn retention(&self) -> Option<&retention::Retention> {
+        self.retention.get()
     }
 
     /// Tells about every bump of `person`'s channel from now on.

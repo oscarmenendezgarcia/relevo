@@ -83,6 +83,11 @@ enum Command {
             value_parser = clap::builder::BoolishValueParser::new()
         )]
         links: bool,
+        /// Delete the threads whose last note is older than <DAYS> days, with their notes and with
+        /// everything the server keeps about them (docs/install.md, "Retention"). Off by default:
+        /// nothing is ever deleted without this. At least 7. RELEVO_RETAIN_DAYS=90 does the same.
+        #[arg(long, value_name = "DAYS", env = "RELEVO_RETAIN_DAYS")]
+        retain_days: Option<i64>,
     },
     /// Print the SHA-256 fingerprint of the certificate `serve --tls` uses, for teammates to
     /// compare with what `relevo connect` shows.
@@ -935,10 +940,20 @@ async fn main() -> Result<()> {
         tls,
         tls_name,
         tls_cert,
+        retain_days,
         ..
     } = &cli.command
     {
         check_tls(*tls, tls_name, tls_cert.as_deref())?;
+        if let Some(days) = retain_days
+            && *days < relevo::retention::MIN_RETAIN_DAYS
+        {
+            bail!(
+                "--retain-days must be at least {}; below it a mistyped flag would erase a team's \
+                 recent work, and a note a few days old is often still a pending question",
+                relevo::retention::MIN_RETAIN_DAYS
+            );
+        }
     }
     // Only the server migrates an older layout, and handles the key: an admin command refuses
     // the one, and needs not the other (it reads no note text nor thread title).
@@ -969,6 +984,7 @@ async fn main() -> Result<()> {
             no_release_notes,
             public_url: given_url,
             links,
+            retain_days,
         } => {
             let (tls, mut public) = server_tls(
                 &db_file,
@@ -1016,6 +1032,16 @@ async fn main() -> Result<()> {
                 );
             } else {
                 tracing::info!("thread links are off (--links false)");
+            }
+            if let Some(days) = retain_days {
+                app.retention_on(days);
+                tracing::info!(
+                    days,
+                    "retention is on: a thread whose last note is older than {days} days is \
+                     deleted, with its notes and with everything the server keeps about it, even \
+                     while someone still owes an answer; a thread still in use keeps all of its \
+                     notes (--retain-days; docs/install.md, \"Retention\")"
+                );
             }
             // Posted once the server can serve: bound, with its TLS set up.
             release_notes(&app, no_release_notes, db::now_unix());
