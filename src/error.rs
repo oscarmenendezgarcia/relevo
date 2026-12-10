@@ -116,6 +116,23 @@ impl ApiError {
         Self::new(status, "TOO_LARGE", message)
     }
 
+    /// A note that looks like it carries a secret (`crate::secret`): its kind and line, never
+    /// the secret.
+    pub fn secret_detected(found: &crate::secret::Found) -> Self {
+        ApiError {
+            extra: vec![("kind", found.kind.into()), ("line", found.line.into())],
+            ..Self::new(
+                StatusCode::BAD_REQUEST,
+                "SECRET_DETECTED",
+                format!(
+                    "line {} looks like a secret ({}). Nothing was sent: remove it and send \
+                     again (say where to find it instead, e.g. the team vault)",
+                    found.line, found.kind
+                ),
+            )
+        }
+    }
+
     pub fn team_limit(limit: u32) -> Self {
         Self::new(
             StatusCode::TOO_MANY_REQUESTS,

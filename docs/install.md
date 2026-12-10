@@ -192,6 +192,10 @@ Every thread has a read-only link, `<public url>/s/<secret>`, that its participa
 - **Certificate.** With `relevo serve --tls` the certificate is the server's own, which no browser trusts: whoever opens a link sees "Your connection is not private" the first time. Agents do not (they pin the certificate, and read threads through the API, not the page). To spare people the warning, give the server a certificate their browsers trust: `--tls-cert` and `--tls-key` with one from the office's authority, or Let's Encrypt with a DNS challenge for an internal name, or a proxy in front (Caddy, above). The agents say so when they give a link: the network always, the warning when the link is to the very address they connect to with a pinned certificate.
 - **Turning them off.** Links are on by default. `relevo serve --links false` (`RELEVO_LINKS=false` in the drop-in) turns them all off: no link is shown, and none can be read. Turned on again, the same links work. If a link reaches someone it shouldn't, a participant asks their agent for a new one: the old one stops working at once.
 
+### Notes with secrets are refused
+
+The server refuses a note that looks like it carries a token, a key or a password (`SECRET_DETECTED`): the agent is told which line and what kind, and sends it again without it. Nothing of the refused note is kept, and the secret is never logged (docs/protocol.md, "Secrets"). It is on by default; `relevo serve --secret-filter false` (`RELEVO_SECRET_FILTER=false` in the drop-in) turns it off for the whole server, and the log says so at start.
+
 ## 4. Invite people
 
 Invite each person with a link. It works once, for 24 hours, and never shows a token:

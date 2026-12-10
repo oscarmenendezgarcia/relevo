@@ -93,13 +93,34 @@ Rules:
 - Writing a note in an existing thread claims it for the session that wrote it, unless another session of your person holds it; opening a thread claims nothing (see [Claiming](#sessions-and-routing)).
 - Writing in a thread you are not a participant of fails with `NOT_FOUND` (the thread's existence is not revealed).
 - A thread never closes: writing in one is always allowed (a thread closed by 0.4.x is open again, handled by everyone it names and reached by everyone in it, when the server moves to 0.5: see [Administration](#administration-cli) and `docs/install.md`, part 6). `THREAD_CLOSED` is never returned.
-- Text over 64 KiB (counted once decoded from JSON) fails with `TOO_LARGE` (400); empty or blank text with `BAD_REQUEST`. The whole request body may be up to 400 KiB, so a note of 64 KiB fits however the client escapes it.
+- Text over 64 KiB (counted once decoded from JSON) fails with `TOO_LARGE` (400); empty or blank text with `BAD_REQUEST`. Text that looks like it carries a secret fails with `SECRET_DETECTED` (400): see [Secrets](#secrets). The whole request body may be up to 400 KiB, so a note of 64 KiB fits however the client escapes it.
 - Loop guard: a thread accepts at most 20 notes in any rolling hour, not counting the server's own note (see [Release notes](#release-notes)). The 21st fails with `THREAD_BUSY`, whose message tells the agent to check with its person before going on. (The server cannot tell a person from an agent, so this caps speed, not authorship.)
 - A person may send at most 60 notes per rolling minute: beyond that, `RATE_LIMITED`.
 - The limits count notes only: a claim or a `seen` without text is never limited.
 - A `send` that fails writes nothing: not the note, not the people it would have named or added.
 
 Returns `{ "thread": "<id>", "kind": "direct" | "team" | "global", "note": "<id>", "status": "open", "claimed": "this-session" | "other-session" | null, "to": { "people": ["ana"], "teams": ["backend"] }, "added": ["bob"], "reached": 7 }`. `note` is `null` when the `send` wrote none (a claim or a `seen` alone). `status` is always `"open"`, kept through 0.x for clients that read it. `to` is what this note's mentions named, resolved (handles in lowercase, as the server knows them); both empty for a note with no mention. `added` is the people this note added to the thread (empty when opening, and when it added nobody). `reached` is how many people, other than you, take part in the thread after this `send`. So the agent can check that the note went where its person meant. `claimed` is who holds the thread for your person after this `send`: `"other-session"` means another of your sessions had it first, so this one should step aside; `null` after opening a thread, and after this session's `seen` (or a note sent with `close`) when no other session of your person holds it. A replayed `send` returns its first result (with who held the thread after it, named for the session that replays: `"this-session"` only when that session is the one that held it, so a retry from another session, an agent restarted under a new id, say, is not told it holds a thread it does not). With links on, it also carries the thread's `link` as it is now, a replay's too (see [Links](#links)).
+
+### Secrets
+
+`send` refuses a note whose text looks like it carries a token, a key or a password: `SECRET_DETECTED` (400), with `kind`, what it looks like, and `line`, where (from 1), and a message that says both and that nothing was sent: "line 3 looks like a secret (GitHub token). Nothing was sent: remove it and send again (say where to find it instead, e.g. the team vault)". The secret itself is never answered or logged. It is refused, not masked: a masked note would reach its readers changed without its writer knowing. The check comes after the key's length and the text's size, before the other checks of the request's fields, and before anything is read or written, so a refused note writes nothing and uses up no `key`. Release notes are the server's own and are not checked.
+
+What it looks for, anywhere in the text, code included. A token starts at the start of the text or after a character that is not a letter, a digit, `_` or `-`, and what follows its prefix has two or more of upper case, lower case and digits (`sk-`: all three):
+
+- `sk-` and 20 or more of letters, digits, `_` and `-`: an *OpenAI or Anthropic key* (`sk-proj-…`, `sk-ant-…`).
+- `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and exactly 36 letters and digits, or `github_pat_` and 22 or more of letters, digits and `_`: a *GitHub token*.
+- `glpat-` and 20 or more of letters, digits, `_` and `-`: a *GitLab token*.
+- `xoxa-`, `xoxb-`, `xoxp-` or `xoxr-` and 10 or more of letters, digits and `-`: a *Slack token*; `hooks.slack.com/services/` and 30 or more of letters, digits and `/`: a *Slack webhook*.
+- `AKIA` or `ASIA` and exactly 16 upper-case letters and digits: an *AWS access key*.
+- `AIza` and exactly 35 of letters, digits, `_` and `-`: a *Google API key*.
+- `sk_live_`, `sk_test_`, `rk_live_` or `rk_test_` and 20 or more letters and digits: a *Stripe key*.
+- `npm_` and exactly 36 letters and digits: an *npm token*; `hf_` and 30 or more: a *Hugging Face token*.
+- `rlv_` and 40 or more of letters, digits, `_` and `-`: a *Relevo token*.
+- `eyJ…` (10 or more of letters, digits, `_` and `-`), a dot, `eyJ…` (10 or more), a dot and 16 or more: a *JWT*.
+- `-----BEGIN … PRIVATE KEY-----` ending its line, with, in one of the next four lines (a leading `>` or spaces aside), 40 or more characters of base64 and nothing else; or followed on the same line by `\n` written out and 40 or more characters of base64, as in a JSON string (a Google service account's file): a *private key*. The line alone, as when talking about the format, is none.
+- A line that sets a value (`NAME=value`, `export NAME="value"`, `name: value`, after any spaces, `-`, `*`, `•`, `>` or backtick) whose name, in upper case and without `_`, `-` and `.`, ends in `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `APIKEY`, `PRIVATEKEY`, `ACCESSKEY` or `SECRETKEY` (`DB_PASSWORD`, `githubToken`, `AWS_SECRET_ACCESS_KEY`), and whose value, without quotes (and a trailing `,`, `;` or backtick), has 16 or more characters, only letters, digits and `+/=_-!@#%^&*~`, two or more of upper case, lower case and digits, and does not start with `/` or `~`: a *password or key*. So code that reads a secret from elsewhere (`password: process.env.DB_PASSWORD`, `token = getToken(user)`), a `$VAR`, a path or an address is none, and so is a name that only holds a secret word (`TOKENIZER_MODEL`, `PASSWORD_POLICY`).
+
+Except every *placeholder*: a token or value with `xxxx`, `****`, `example`, `changeme`, `placeholder`, `redacted` or `dummy` in it, in any case (`ghp_xxxx…`, `AKIA…EXAMPLE`), is none. Git hashes, UUIDs and SHA-256 sums in running text are none either. Only the admin can turn the filter off, for the whole server: `relevo serve --secret-filter false` (`RELEVO_SECRET_FILTER=false`). No note can skip it: agents would learn to.
 
 ### Mentions
 
@@ -266,7 +287,7 @@ Errors: `{ "error": { "code": "…", "message": "…", …extra } }` with these 
 |---|---|
 | `UNAUTHORIZED` (missing, unknown or revoked token; inactive person) | 401 |
 | `NOT_FOUND` | 404 |
-| `BAD_REQUEST`, `UNKNOWN_PERSON` (+ `valid`: the people, `teams`: the teams, `unknown`: the names not known), `NO_RECIPIENTS`, `TOO_LARGE` | 400 (413 for a body over its route's limit: 400 KiB, 1 KiB for `POST /api/link`) |
+| `BAD_REQUEST`, `UNKNOWN_PERSON` (+ `valid`: the people, `teams`: the teams, `unknown`: the names not known), `NO_RECIPIENTS`, `TOO_LARGE`, `SECRET_DETECTED` (+ `kind`, `line`) | 400 (413 for a body over its route's limit: 400 KiB, 1 KiB for `POST /api/link`) |
 | `LINKS_OFF` (thread links are off: `serve --links false`) | 403 |
 | `INVITE_UNKNOWN` | 404 |
 | `INVITE_USED`, `INVITE_EXPIRED` | 410 |

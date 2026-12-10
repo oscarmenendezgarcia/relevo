@@ -4671,3 +4671,181 @@ async fn text_and_titles_are_stored_sealed_and_a_damaged_one_is_an_internal_erro
     let (status, _) = t.get("ana", &format!("/api/timeline/threads/{id2}")).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+// ---------- secrets ----------
+
+/// Fake secrets, built here from pieces so that no scanner of secrets takes the repository for
+/// one: each with the kind the server names.
+fn fake_secrets() -> Vec<(String, &'static str)> {
+    let mixed = |n: usize| "A1b2C3d4E5f6G7h8".repeat(8)[..n].to_string();
+    vec![
+        (
+            format!("sk-{}{}", "proj-", mixed(40)),
+            "OpenAI or Anthropic key",
+        ),
+        (
+            format!("sk-{}{}", "ant-api03-", mixed(60)),
+            "OpenAI or Anthropic key",
+        ),
+        (format!("gh{}_{}", "p", mixed(36)), "GitHub token"),
+        (format!("gh{}_{}", "s", mixed(36)), "GitHub token"),
+        (format!("github{}{}", "_pat_", mixed(60)), "GitHub token"),
+        (
+            format!("xox{}-{}-{}", "b", "1234567890", mixed(24)),
+            "Slack token",
+        ),
+        (
+            format!("AK{}{}", "IA", "Q7RT4ZK2M9XW3PLB"),
+            "AWS access key",
+        ),
+        (format!("AI{}{}", "za", mixed(35)), "Google API key"),
+        (
+            format!(
+                "-----BEGIN {}\n{}\n-----END OPENSSH PRIVATE KEY-----",
+                "OPENSSH PRIVATE KEY-----",
+                "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW"
+            ),
+            "private key",
+        ),
+        (
+            format!(
+                "ey{}.ey{}.{}",
+                "JhbGciOiJIUzI1NiJ9", "JzdWIiOiIxMjM0NTY3ODkwIn0", "dozjgNryP4J3jVmNHl0w5N_XgL0"
+            ),
+            "JWT",
+        ),
+        (format!("rlv{}{}", "_", mixed(43)), "Relevo token"),
+        (
+            format!("DB_PASS{}={}", "WORD", "q8Vz2LmX4tR7wK1p"),
+            "password or key",
+        ),
+        (
+            format!("export API_{}=\"{}\"", "KEY", "9f86d081884c7d65a1b2"),
+            "password or key",
+        ),
+        (
+            format!("  client_{}: {}", "secret", "Zt5yQ1wE3rT7uI9oP2aS"),
+            "password or key",
+        ),
+        (
+            format!(
+                "AWS_SECRET_ACCESS_{}={}",
+                "KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYzK8q2Lm"
+            ),
+            "password or key",
+        ),
+        (
+            format!(
+                "  \"private_key\": \"-----BEGIN {}\\n{}\\n-----END PRIVATE KEY-----\\n\",",
+                "PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"
+            ),
+            "private key",
+        ),
+        (format!("sk_{}_{}", "live", mixed(24)), "Stripe key"),
+        (format!("gl{}-{}", "pat", mixed(20)), "GitLab token"),
+        (format!("np{}_{}", "m", mixed(36)), "npm token"),
+        (format!("h{}_{}", "f", mixed(34)), "Hugging Face token"),
+        (
+            format!(
+                "https://hooks.slack.com/{}/T0{}/B0{}/{}",
+                "services",
+                "ABCD1234",
+                "EFGH5678",
+                mixed(24)
+            ),
+            "Slack webhook",
+        ),
+    ]
+}
+
+#[tokio::test]
+async fn a_note_that_looks_like_it_carries_a_secret_is_refused_and_nothing_is_kept() {
+    let t = team(&["ana", "bob"]);
+    for (secret, kind) in fake_secrets() {
+        let text = format!("@bob the staging one:\n\n{secret}\nthanks");
+        let (status, v) = t.send("ana", json!({ "text": text, "key": "k1" })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{kind}: {v}");
+        assert_eq!(code(&v), "SECRET_DETECTED", "{v}");
+        assert_eq!(v["error"]["kind"], kind, "{secret}");
+        assert_eq!(v["error"]["line"], 3, "{secret}");
+        let message = v["error"]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with(&format!(
+                "line 3 looks like a secret ({kind}). Nothing was sent"
+            )),
+            "{message}"
+        );
+        // The answer never carries the secret, nor any part of its line.
+        let first = secret.lines().next().unwrap();
+        assert!(!v.to_string().contains(&first[first.len() / 2..]), "{v}");
+    }
+    // Nothing was written: no thread, no note, no key of sending, no session.
+    for table in ["threads", "notes", "send_keys", "sessions"] {
+        let n: i64 = t
+            .app
+            .db()
+            .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(n, 0, "{table}");
+    }
+    // The same key then sends the note without the secret, as a new one.
+    let id = t
+        .ok(
+            "ana",
+            json!({ "text": "@bob it is in the team vault", "key": "k1" }),
+        )
+        .await;
+    // In a reply too.
+    let (status, v) = t
+        .send("bob", json!({ "thread": id, "text": fake_secrets()[2].0 }))
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{v}");
+    assert_eq!(code(&v), "SECRET_DETECTED");
+    assert_eq!(v["error"]["line"], 1);
+    assert_eq!(
+        t.thread("bob", &id).await["notes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn what_only_looks_like_a_secret_is_sent() {
+    let t = team(&["ana", "bob"]);
+    let negatives = [
+        "@bob merged as 3f2a9c1e8b7d6f5a4c3b2a1f0e9d8c7b6a5f4e3d, request 550e8400-e29b-41d4-a716-446655440000".to_string(),
+        "@bob sha256 9f86d081884c7d65f2a1b5e3c4d6a8b7f0e1d2c3b4a5968778695a4b3c2d1e0f".to_string(),
+        "@bob tokens look like `rlv_…`; paste yours as rlv_<token>".to_string(),
+        format!("@bob placeholder gh{}_{}", "p", "x".repeat(36)),
+        format!("@bob the docs use AK{}", "IAIOSFODNN7EXAMPLE"),
+        "@bob in CI: `token: ${{ secrets.GITHUB_TOKEN }}`".to_string(),
+        "@bob\nAPI_KEY=<your key>\nPASSWORD=********\npassword=changeme".to_string(),
+        "@bob\nTOKEN_URL=https://auth.example.com/oauth/token\nSECRET_KEY_FILE=/etc/relevo/server.key".to_string(),
+        "@bob\nGITHUB_TOKEN=$GITHUB_TOKEN\nPASSWORD: rotate it before Friday".to_string(),
+        "@bob the file starts with -----BEGIN PRIVATE KEY----- and is in the vault".to_string(),
+        "@bob we use sk-learn-and-pandas-for-the-model now, see #431".to_string(),
+        "@bob a JWT starts with eyJhbGciOiJIUzI1NiJ9 and has three parts".to_string(),
+        "@bob the password is the one we said; it is supersecretpassword-ish".to_string(),
+        // Code that reads a secret from elsewhere, and names that only hold a secret word.
+        "@bob\npassword: process.env.DB_PASSWORD\npassword=os.environ[\"DB_PASSWORD\"]\nSECRET_KEY = config(\"SECRET_KEY\")".to_string(),
+        "@bob\napi_key: settings.ACME_API_KEY_V2\ntoken: localStorage.getItem(\"token\")\ntoken = getAccessTokenFromCache(userId2)".to_string(),
+        "@bob\n    access_token: Option<SecretString>,\n    api_token: Arc<Mutex<TokenCache>>,".to_string(),
+        "@bob\nTOKENIZER_MODEL=bert-base-uncased-v2\nPASSWORD_POLICY=MinLength12UpperLowerDigit\nPASSWORD_HASHER=django.contrib.auth.hashers.Argon2PasswordHasher".to_string(),
+        "@bob\nSECRET_MANAGER_PROJECT=acme-prod-123456\nTOKEN_VERSION=v2.3.4-rc1-build567\nmax_tokens: 4096tokensPerRequest\nsecretRef: myapp-secrets-prod2".to_string(),
+        "@bob\napi_key_id: 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0\nsecret_arn: arn:aws:secretsmanager:eu-west-1:123456789012:secret:db\ntoken_audience: api.acme.com/v2/orders".to_string(),
+        "@bob\nTOKEN_EXPIRY: 3600\npassword_min_length: 16\ncontraseña: está en 1Password, en el vault del equipo".to_string(),
+    ];
+    for text in negatives {
+        t.ok("ana", json!({ "text": text })).await;
+    }
+}
+
+#[tokio::test]
+async fn with_the_filter_off_a_secret_is_sent() {
+    let t = team(&["ana", "bob"]);
+    t.app.secret_filter_off();
+    let text = format!("@bob {}", fake_secrets()[2].0);
+    t.ok("ana", json!({ "text": text })).await;
+}

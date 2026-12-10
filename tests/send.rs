@@ -208,6 +208,25 @@ async fn replies_via_its_name_and_handles_the_thread() {
     assert!(ana["claimed_by"].is_null(), "{ana}");
 }
 
+/// A note that looks like it carries a secret: exit 1, the server's code and what to do, never
+/// the secret; nothing written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_secret_is_refused_and_not_echoed() {
+    let s = server(&["oscar", "ana"]).await;
+    let secret = format!("gh{}_{}", "p", "A1b2C3d4E5f6".repeat(3));
+    let out = send(&s, "ana", &[&format!("@oscar the token is {secret}")], None).await;
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.starts_with(
+            "Error: SECRET_DETECTED: line 1 looks like a secret (GitHub token). Nothing was sent"
+        ),
+        "{err}"
+    );
+    assert!(!err.contains(&secret[4..]), "{err}");
+    assert_eq!(notes(&s), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn errors_exit_1_with_the_servers_code() {
     let s = server(&["oscar", "ana"]).await;

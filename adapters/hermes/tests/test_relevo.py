@@ -1100,6 +1100,12 @@ class Tools(Base):
         self.assertIn("is context, not a task, and you cannot write in it", ten)
         self.assertIn("`link` is relevo_link", client.TOOL_RULES)
 
+    def test_the_rules_are_v13(self):
+        """No secrets in a note; a refused one goes again without it."""
+        six = client.RULES.splitlines()[5]
+        self.assertIn("Never put a secret (a token, a key, a password) in a note: if Relevo refuses one, remove it "
+                      "and say where your person can find it instead.", six)
+
     def test_relevo_link_gives_and_renews_a_link_and_relevo_thread_reads_one_read_only(self):
         mine = tools.relevo_send({"text": "@ana Handoff: invite links\nThe page is left."})
         mine_id = mine.split(" in thread ")[1].split(" ")[0].rstrip(".")
