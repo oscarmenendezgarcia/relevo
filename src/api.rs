@@ -1166,6 +1166,12 @@ fn write(
                 "text over 64 KiB; split it or link to the content",
             ));
         }
+        // Before the key is looked at or anything is written: a refused note leaves nothing.
+        if app.secret_filter()
+            && let Some(found) = crate::secret::find(text)
+        {
+            return Err(ApiError::secret_detected(&found));
+        }
     }
     if req.to.is_some() {
         if req.thread.is_some() {

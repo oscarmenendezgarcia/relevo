@@ -83,6 +83,18 @@ enum Command {
             value_parser = clap::builder::BoolishValueParser::new()
         )]
         links: bool,
+        /// Refuse a note that looks like it carries a token, a key or a password
+        /// (`SECRET_DETECTED`, docs/protocol.md, "Secrets"). `false` turns the filter off, for
+        /// the whole server: no note can skip it.
+        #[arg(
+            long,
+            value_name = "BOOL",
+            env = "RELEVO_SECRET_FILTER",
+            default_value_t = true,
+            action = clap::ArgAction::Set,
+            value_parser = clap::builder::BoolishValueParser::new()
+        )]
+        secret_filter: bool,
     },
     /// Print the SHA-256 fingerprint of the certificate `serve --tls` uses, for teammates to
     /// compare with what `relevo connect` shows.
@@ -969,6 +981,7 @@ async fn main() -> Result<()> {
             no_release_notes,
             public_url: given_url,
             links,
+            secret_filter,
         } => {
             let (tls, mut public) = server_tls(
                 &db_file,
@@ -1016,6 +1029,13 @@ async fn main() -> Result<()> {
                 );
             } else {
                 tracing::info!("thread links are off (--links false)");
+            }
+            if !secret_filter {
+                app.secret_filter_off();
+                tracing::warn!(
+                    "the filter of secrets is off (--secret-filter false): notes that look like \
+                     they carry a token, a key or a password are stored and delivered"
+                );
             }
             // Posted once the server can serve: bound, with its TLS set up.
             release_notes(&app, no_release_notes, db::now_unix());
@@ -1298,7 +1318,7 @@ mod tests {
     /// One test, because it changes the process environment.
     #[test]
     fn defaults_and_environment() {
-        const VARS: [&str; 9] = [
+        const VARS: [&str; 10] = [
             "RELEVO_DB",
             "RELEVO_ADDR",
             "RELEVO_TEAM_QUESTIONS_PER_DAY",
@@ -1308,6 +1328,7 @@ mod tests {
             "RELEVO_TLS_KEY",
             "RELEVO_DIST",
             "RELEVO_LINKS",
+            "RELEVO_SECRET_FILTER",
         ];
         // SAFETY: no other test in this binary reads or writes the environment.
         unsafe { VARS.iter().for_each(|v| std::env::remove_var(v)) };
@@ -1343,6 +1364,22 @@ mod tests {
         unsafe { std::env::set_var("RELEVO_LINKS", "maybe") };
         assert_eq!(links(&[]), None);
         unsafe { std::env::remove_var("RELEVO_LINKS") };
+        // The filter of secrets: on unless told otherwise, the same way.
+        let filter = |args: &[&str]| -> Option<bool> {
+            match Cli::try_parse_from([&["relevo", "serve"], args].concat())
+                .ok()?
+                .command
+            {
+                Command::Serve { secret_filter, .. } => Some(secret_filter),
+                _ => panic!("not serve"),
+            }
+        };
+        assert_eq!(filter(&[]), Some(true));
+        assert_eq!(filter(&["--secret-filter", "false"]), Some(false));
+        assert_eq!(filter(&["--secret-filter"]), None);
+        unsafe { std::env::set_var("RELEVO_SECRET_FILTER", "0") };
+        assert_eq!(filter(&[]), Some(false));
+        unsafe { std::env::remove_var("RELEVO_SECRET_FILTER") };
 
         // TLS: names only with --tls, a certificate of yours only with its key, not both.
         let parse = |args: &[&str]| {

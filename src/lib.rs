@@ -19,6 +19,7 @@ pub mod mention;
 pub mod page;
 pub mod release;
 pub mod render;
+pub mod secret;
 pub mod serve;
 pub mod session;
 pub mod setup;
@@ -32,6 +33,7 @@ pub mod web;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use rusqlite::Connection;
@@ -63,6 +65,9 @@ pub struct App {
     /// The address thread links start with (`crate::link`), set once links are on; unset, they
     /// are off.
     links: OnceLock<String>,
+    /// Whether `send` refuses a note that looks like it carries a secret (`crate::secret`): on
+    /// unless `serve --secret-filter false`.
+    secret_filter: AtomicBool,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -103,6 +108,7 @@ impl App {
             link_tries: Mutex::new(join::Tries::new("thread links")),
             link_opens: Mutex::default(),
             links: OnceLock::new(),
+            secret_filter: AtomicBool::new(true),
         })
     }
 
@@ -115,6 +121,16 @@ impl App {
     /// unless `--links false`. Only the first call counts.
     pub fn links_on(&self, public_url: &str) {
         let _ = self.links.set(public_url.trim_end_matches('/').to_string());
+    }
+
+    /// Turns the filter of secrets off: `serve --secret-filter false`, for the admin alone.
+    pub fn secret_filter_off(&self) {
+        self.secret_filter.store(false, Ordering::Relaxed);
+    }
+
+    /// Whether `send` refuses a note that looks like it carries a secret.
+    pub fn secret_filter(&self) -> bool {
+        self.secret_filter.load(Ordering::Relaxed)
     }
 
     /// The address thread links start with, when they are on.
