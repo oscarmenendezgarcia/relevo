@@ -193,6 +193,33 @@ check('lists: lines starting with - * or • are items, inline marks kept', () =
   assert.equal(show(toDom(preview('Notes\n- a\n- b'), fakeDocument())), '<p>Notes • a • b</p>');
 });
 
+check('headings: a paragraph in bold, without the marks; the cases of headings() in src/share.rs', () => {
+  const html = (text) => show(toDom(parseNote(text), fakeDocument()));
+  for (const [text, out] of [
+    ['# Relevo 0.5.0', '<p><strong>Relevo 0.5.0</strong></p>'],
+    ['## Plan', '<p><strong>Plan</strong></p>'],
+    ['   ### Plan ###  ', '<p><strong>Plan</strong></p>'],
+    ['#\tTabbed', '<p><strong>Tabbed</strong></p>'],
+    ['###### six', '<p><strong>six</strong></p>'],
+    ['# C# #', '<p><strong>C#</strong></p>'],
+    ['# **a** `b` @ana', '<p><strong><strong>a</strong> <code>b</code> <span.mention>@ana</span></strong></p>'],
+    ['#', ''],
+    ['# #', ''],
+    ['a\n# b\nc', '<p>a</p><p><strong>b</strong></p><p>c</p>'],
+    ['# - a\n- b', '<p><strong>- a</strong></p><ul><li>b</li></ul>'],
+    ['<b>\n## <i>', '<p>&lt;b></p><p><strong>&lt;i></strong></p>'],
+    ['#431 is open', '<p>#431 is open</p>'],
+    ['####### x', '<p>####### x</p>'],
+    ['    # code', '<p>    # code</p>'],
+    ['Run `make\n# all` now', '<p>Run <code>make # all</code> now</p>'],
+    ['```\n# x\n```', '<pre><code># x</code></pre>'],
+  ]) {
+    assert.equal(html(text), out, JSON.stringify(text));
+  }
+  // A closed row's preview: the first line without its mark, a later heading in bold.
+  assert.equal(show(toDom(preview(rowText('# Plan\n## Next\nship', false, false)), fakeDocument())), '<p>Plan <strong>Next</strong> ship</p>');
+});
+
 check('lists: not inside an open code span; wrapped items; deeper markers read as text', () => {
   const html = (text) => show(toDom(parseNote(text), fakeDocument()));
   // A `- ` line inside an inline code span the paragraph opened and a later line closes: code.
