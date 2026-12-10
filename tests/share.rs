@@ -646,19 +646,20 @@ async fn the_first_note_is_whole_and_release_notes_carry_the_mark() {
     assert!(!page.body.contains("class=\"people\""));
 }
 
+/// Headings, on the first line or any other, are quiet titles: bold, the size of the text.
 #[tokio::test]
-async fn a_heading_mark_on_a_notes_first_line_is_left_out() {
+async fn headings_are_quiet_titles() {
     let t = team(true);
     let sent = t
         .send(
             "ana",
-            json!({ "text": "# Relevo 0.5.0\n\n@bob #431 is open\n# not a heading here" }),
+            json!({ "text": "# Relevo 0.5.0\n\n@bob #431 is open\n## Plan ##\n- a" }),
         )
         .await;
     let page = t.open(sent["link"].as_str().unwrap()).await;
     assert!(page.body.contains(
-        "<div class=\"text md\"><p>Relevo 0.5.0</p><p><span class=\"mention\">@bob</span> \
-         #431 is open<br># not a heading here</p></div>"
+        "<div class=\"text md\"><p><strong>Relevo 0.5.0</strong></p><p><span class=\"mention\">\
+         @bob</span> #431 is open</p><p><strong>Plan</strong></p><ul><li>a</li></ul></div>"
     ));
     assert!(page.body.contains("<title>Relevo 0.5.0 · Relevo</title>"));
 }

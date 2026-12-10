@@ -15,9 +15,23 @@ const MENTION = /^@([A-Za-z0-9][A-Za-z0-9_-]{1,31})(\/[A-Za-z0-9._@/-]*)?/;
 const TRAILING = /[.,;:!?)\-/']+$/;
 // A list item: `-`, `*` or `•`, a space, its text.
 const ITEM = /^ {0,3}[-*•] +(\S.*)$/;
+// A heading: one to six `#`, then a space, a tab or the end of the line.
+const HEADING = /^ {0,3}#{1,6}(?:[ \t]([\s\S]*))?$/;
+
+/// A heading's text: without its marks, the closing ones (`## Plan ##`) and the spaces around;
+/// `null` when `line` is no heading (`#431`, `####### x`).
+function heading(line) {
+  const m = HEADING.exec(line);
+  if (!m) return null;
+  let text = (m[1] || '').replace(/[ \t]+$/, '');
+  const open = text.replace(/#+$/, '');
+  if (open === '' || /[ \t]$/.test(open)) text = open;
+  return text.replace(/^[ \t]+|[ \t]+$/g, '');
+}
 
 /// A note as a list of blocks: { t: 'p', children }, { t: 'pre', text } and { t: 'ul', children }
-/// (consecutive lines starting with `- `, `* ` or `• `, each a { t: 'li', children }).
+/// (consecutive lines starting with `- `, `* ` or `• `, each a { t: 'li', children }). A heading
+/// (`#` to `######`) is a paragraph of its own, in bold: a quiet title, the size of the text.
 function parseNote(text) {
   const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
@@ -38,7 +52,14 @@ function parseNote(text) {
       blocks.push({ t: 'pre', text: code.join('\n') });
       continue;
     }
-    // Not inside an inline code span the paragraph opened and a later line of it closes.
+    // Neither a heading nor an item inside an inline code span the paragraph opened and a later
+    // line of it closes.
+    const head = heading(lines[i]);
+    if (head !== null && !inCodeSpan(para, lines, i)) {
+      endPara();
+      if (head) blocks.push({ t: 'p', children: [{ t: 'strong', children: parseInline(head) }] });
+      continue;
+    }
     const item = ITEM.exec(lines[i]);
     if (item && !inCodeSpan(para, lines, i)) {
       endPara();

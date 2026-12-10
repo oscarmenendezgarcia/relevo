@@ -264,36 +264,6 @@ fn shown_text(text: &str) -> &str {
     text
 }
 
-/// A note without the heading mark of its first line (`# Relevo 0.5.0`, as release notes once
-/// began): `#` to `######`, after at most three spaces, followed by a space, a tab or the end of
-/// the line, and the spaces after it. A `#` that starts a word (`#431`) is no heading, and stays;
-/// so does a mark that keeps what follows from opening a list or a fenced block (`# - a`).
-fn without_heading(text: &str) -> std::borrow::Cow<'_, str> {
-    let mut start = 0;
-    for line in text.split_inclusive('\n') {
-        let indent = line.len() - line.trim_start_matches(' ').len();
-        let rest = &line[indent..];
-        if rest.trim().is_empty() {
-            start += line.len();
-            continue;
-        }
-        let marks = rest.chars().take_while(|&c| c == '#').count();
-        let after = &rest[marks..];
-        if indent > 3 || !(1..=6).contains(&marks) || !after.starts_with([' ', '\t', '\n', '\r']) {
-            break;
-        }
-        let kept = after.trim_start_matches([' ', '\t']);
-        // Kept when what follows would open a list or a fenced block: the note would change shape.
-        let line = kept.trim_end_matches(['\n', '\r']);
-        if render::fence(line).is_some() || render::item(line).is_some() {
-            break;
-        }
-        let cut = start + indent + marks + (after.len() - kept.len());
-        return format!("{}{}", &text[..start], &text[cut..]).into();
-    }
-    text.into()
-}
-
 // ---------- the page ----------
 
 /// A whole page, with `main` inside: no script, nothing loaded but its style and Geist. The
@@ -371,11 +341,11 @@ fn thread_page(t: &Shown, now: i64) -> Response {
         } else {
             ""
         };
-        let text = without_heading(shown_text(&n.text));
+        let text = shown_text(&n.text);
         let body = if text.trim().is_empty() {
             String::new()
         } else {
-            format!("<div class=\"text md\">{}</div>", render::html(&text))
+            format!("<div class=\"text md\">{}</div>", render::html(text))
         };
         let offset = waiting::local_offset(n.created_at);
         // The day once, on the first note of each: the times after it say only the hour.
@@ -532,8 +502,8 @@ fn zone(offset: i64) -> String {
 }
 
 /// Note text as HTML, with the rules of `relevo web` (`parseNote` and `parseInline` in
-/// src/web/app.js, which this follows step by step): paragraphs and line breaks, fenced code,
-/// lists, inline code, bold, italic and mentions. Everything else is text, escaped; links stay
+/// src/web/app.js, which this follows step by step): paragraphs and line breaks, headings,
+/// fenced code, lists, inline code, bold, italic and mentions. Everything else is text, escaped; links stay
 /// text.
 pub(crate) mod render {
     use std::collections::HashMap;
@@ -554,7 +524,7 @@ pub(crate) mod render {
     }
 
     /// `^ {0,3}(`{3,}|~{3,})`: the fence's character and length.
-    pub(super) fn fence(line: &str) -> Option<(char, usize)> {
+    fn fence(line: &str) -> Option<(char, usize)> {
         let rest = line.trim_start_matches(' ');
         if line.len() - rest.len() > 3 {
             return None;
@@ -574,8 +544,28 @@ pub(crate) mod render {
         run >= n && rest[run..].chars().all(space)
     }
 
+    /// `^ {0,3}#{1,6}([ \t][\s\S]*)?$`: a heading's text, without its marks, the closing ones
+    /// (`## Plan ##`) and the spaces around (`heading` in app.js).
+    fn heading(line: &str) -> Option<&str> {
+        let rest = line.trim_start_matches(' ');
+        if line.len() - rest.len() > 3 {
+            return None;
+        }
+        let marks = rest.chars().take_while(|&c| c == '#').count();
+        let after = &rest[marks..];
+        if !(1..=6).contains(&marks) || !(after.is_empty() || after.starts_with([' ', '\t'])) {
+            return None;
+        }
+        let mut text = after.trim_end_matches([' ', '\t']);
+        let open = text.trim_end_matches('#');
+        if open.is_empty() || open.ends_with([' ', '\t']) {
+            text = open;
+        }
+        Some(text.trim_matches([' ', '\t']))
+    }
+
     /// `^ {0,3}[-*•] +(\S.*)$`: the item's text.
-    pub(super) fn item(line: &str) -> Option<&str> {
+    fn item(line: &str) -> Option<&str> {
         let rest = line.trim_start_matches(' ');
         if line.len() - rest.len() > 3 {
             return None;
@@ -615,7 +605,20 @@ pub(crate) mod render {
                 i += 1;
                 continue;
             }
-            // Not inside an inline code span the paragraph opened and a later line of it closes.
+            // Neither a heading nor an item inside an inline code span the paragraph opened and
+            // a later line of it closes.
+            if let Some(head) = heading(lines[i])
+                && !(para.open > 0 && closers.closes(i, para.open))
+            {
+                para.end(&mut out);
+                if !head.is_empty() {
+                    out.push_str("<p><strong>");
+                    inline(&head.chars().collect::<Vec<_>>(), &mut out);
+                    out.push_str("</strong></p>");
+                }
+                i += 1;
+                continue;
+            }
             if item(lines[i]).is_some() && !(para.open > 0 && closers.closes(i, para.open)) {
                 para.end(&mut out);
                 let mut items: Vec<Vec<&str>> = Vec::new();
@@ -985,30 +988,6 @@ mod tests {
     }
 
     #[test]
-    fn a_heading_mark_on_the_first_line_goes() {
-        assert_eq!(
-            without_heading("# Relevo 0.5.0\n\n- a"),
-            "Relevo 0.5.0\n\n- a"
-        );
-        assert_eq!(without_heading("\n  ### Plan\nb"), "\nPlan\nb");
-        assert_eq!(without_heading("#\nb"), "\nb");
-        assert_eq!(without_heading("#\tTabbed"), "Tabbed");
-        // Not a heading: a word that starts with #, seven marks, or a later line; and a mark
-        // whose line would open a list or a fenced block without it.
-        for text in [
-            "#431 is open",
-            "####### x",
-            "a\n# b",
-            "    # code",
-            "",
-            "# - a\n- b",
-            "## ```\ncode\n```",
-        ] {
-            assert_eq!(without_heading(text), text);
-        }
-    }
-
-    #[test]
     fn times_say_the_hour_alone_within_a_day() {
         let at = 1_796_169_600 + 9 * 3600;
         assert_eq!(hour(at, 0), "09:00");
@@ -1121,6 +1100,48 @@ mod tests {
             html("see https://evil.example/?a=<x> and [x](javascript:alert(1))"),
             "<p>see https://evil.example/?a=&lt;x&gt; and [x](javascript:alert(1))</p>"
         );
+    }
+
+    /// `#` to `######` and a space, a tab or the end of the line: a paragraph in bold, without
+    /// the marks, the closing ones or the spaces around. `heading()` in tests/web/render.test.js
+    /// has these cases.
+    #[test]
+    fn headings() {
+        for (text, out) in [
+            ("# Relevo 0.5.0", "<p><strong>Relevo 0.5.0</strong></p>"),
+            ("## Plan", "<p><strong>Plan</strong></p>"),
+            ("   ### Plan ###  ", "<p><strong>Plan</strong></p>"),
+            ("#\tTabbed", "<p><strong>Tabbed</strong></p>"),
+            ("###### six", "<p><strong>six</strong></p>"),
+            ("# C# #", "<p><strong>C#</strong></p>"),
+            (
+                "# **a** `b` @ana",
+                "<p><strong><strong>a</strong> <code>b</code> <span class=\"mention\">@ana</span></strong></p>",
+            ),
+            ("#", ""),
+            ("# #", ""),
+            ("a\n# b\nc", "<p>a</p><p><strong>b</strong></p><p>c</p>"),
+            (
+                "# - a\n- b",
+                "<p><strong>- a</strong></p><ul><li>b</li></ul>",
+            ),
+            (
+                "<b>\n## <i>",
+                "<p>&lt;b&gt;</p><p><strong>&lt;i&gt;</strong></p>",
+            ),
+            // No heading: a word that starts with #, seven marks, four spaces in, inside an open
+            // code span, inside a fenced block.
+            ("#431 is open", "<p>#431 is open</p>"),
+            ("####### x", "<p>####### x</p>"),
+            ("    # code", "<p>    # code</p>"),
+            (
+                "Run `make\n# all` now",
+                "<p>Run <code>make # all</code> now</p>",
+            ),
+            ("```\n# x\n```", "<pre><code># x</code></pre>"),
+        ] {
+            assert_eq!(html(text), out, "{text:?}");
+        }
     }
 
     #[test]
