@@ -46,6 +46,21 @@ const PREFIXED: &[Prefixed] = &[
     prefixed("ASIA", upper_digit, 16, 16, 2, "AWS access key"),
     prefixed("AIza", url_safe, 35, 35, 2, "Google API key"),
     prefixed("rlv_", url_safe, 40, usize::MAX, 2, "Relevo token"),
+    prefixed("sk_live_", alnum, 20, usize::MAX, 2, "Stripe key"),
+    prefixed("sk_test_", alnum, 20, usize::MAX, 2, "Stripe key"),
+    prefixed("rk_live_", alnum, 20, usize::MAX, 2, "Stripe key"),
+    prefixed("rk_test_", alnum, 20, usize::MAX, 2, "Stripe key"),
+    prefixed("glpat-", url_safe, 20, usize::MAX, 2, "GitLab token"),
+    prefixed("npm_", alnum, 36, 36, 2, "npm token"),
+    prefixed("hf_", alnum, 30, usize::MAX, 2, "Hugging Face token"),
+    prefixed(
+        "hooks.slack.com/services/",
+        slack_hook,
+        30,
+        usize::MAX,
+        2,
+        "Slack webhook",
+    ),
 ];
 
 const fn prefixed(
@@ -80,6 +95,10 @@ fn url_safe(c: char) -> bool {
 
 fn slack(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '-'
+}
+
+fn slack_hook(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '/'
 }
 
 fn upper_digit(c: char) -> bool {
@@ -187,85 +206,74 @@ fn jwt(line: &str) -> Option<&'static str> {
     None
 }
 
-/// The first line of a PEM private key (`-----BEGIN … PRIVATE KEY-----`), followed, within
-/// its next lines, by a line of its body: the line alone, as when talking about the format, is
-/// none.
+/// A PEM private key: a line `-----BEGIN … PRIVATE KEY-----` followed, within its next lines,
+/// by a line of its body (the line alone, as when talking about the format, is none); or all on
+/// one line with `\n` written out, as in a JSON string (a Google service account's file).
 fn private_key(line: &str, after: &[&str]) -> Option<&'static str> {
-    let line = line.trim();
-    if !(line.starts_with("-----BEGIN ") && line.ends_with("PRIVATE KEY-----")) {
-        return None;
-    }
-    let body = after.iter().take(4).any(|l| {
-        let l = l.trim();
-        l.len() >= 40 && l.chars().all(base64)
-    });
-    body.then_some("private key")
+    const MARK: &str = "PRIVATE KEY-----";
+    let begin = line.find("-----BEGIN ")?;
+    let end = line[begin..].find(MARK)? + begin + MARK.len();
+    let body = |s: &str| s.chars().take_while(|&c| base64(c)).count() >= 40;
+    let found = match line[end..].strip_prefix("\\n") {
+        Some(rest) => body(rest),
+        None => {
+            line[end..].trim().is_empty()
+                && after.iter().take(4).any(|l| {
+                    let l = l.trim().trim_start_matches(['>', ' ']);
+                    body(l) && l.chars().all(base64)
+                })
+        }
+    };
+    found.then_some("private key")
 }
 
-/// What a name says it holds: a password, a secret, a token or a key.
+/// How a name that holds a secret ends, once in upper case and without `_`, `-` and `.`
+/// (`DB_PASSWORD`, `githubToken`, `AWS_SECRET_ACCESS_KEY`, `client-secret`).
 const SECRET_NAMES: [&str; 8] = [
     "PASSWORD",
     "PASSWD",
     "SECRET",
     "TOKEN",
-    "API_KEY",
     "APIKEY",
-    "PRIVATE_KEY",
-    "ACCESS_KEY",
+    "PRIVATEKEY",
+    "ACCESSKEY",
+    "SECRETKEY",
 ];
 
-/// Names that hold where a secret is or what it is called, not the secret.
-const NOT_SECRET_NAMES: [&str; 7] = ["FILE", "PATH", "URL", "URI", "DIR", "NAME", "ENV"];
+/// The characters of a secret's value: letters, digits and a few symbols. Code that reads one
+/// from elsewhere (`process.env.X`, `config("X")`, `Option<Secret>`) has others.
+fn value_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "+/=_-!@#%^&*~".contains(c)
+}
 
 /// A line as an `.env`, a shell or a YAML file sets a secret (`GITHUB_TOKEN=…`, `export
-/// DB_PASSWORD="…"`, `api_key: …`): a name that says it holds one, and a value of 16 characters
-/// or more, without spaces, of at least two kinds of character and spread enough not to be a
-/// word repeated. A value that names where to find it (`$VAR`, `${{ secrets.X }}`, `<token>`, a
-/// path or an address) is none.
+/// DB_PASSWORD="…"`, `api_key: …`): a name that ends as one that holds a secret, and a value of
+/// 16 characters or more, of a secret's characters only, with two or more of upper case, lower
+/// case and digits. A value that names where to find it (`$VAR`, `${{ secrets.X }}`, `<token>`,
+/// `process.env.X`, a path or an address) is none.
 fn assignment(line: &str) -> Option<&'static str> {
     let line = line.trim_start_matches([' ', '\t', '-', '*', '•', '>', '`']);
     let line = line.strip_prefix("export ").unwrap_or(line);
     let end = line.find(['=', ':'])?;
     let name = line[..end].trim_end().trim_matches(['"', '\'']);
-    if name.is_empty()
-        || !name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
     {
         return None;
     }
-    let upper = name.to_ascii_uppercase().replace(['-', '.'], "_");
-    if !SECRET_NAMES.iter().any(|n| upper.contains(n))
-        || NOT_SECRET_NAMES.iter().any(|n| upper.contains(n))
-    {
+    let name = name.to_ascii_uppercase().replace(['_', '-', '.'], "");
+    if !SECRET_NAMES.iter().any(|n| name.ends_with(n)) {
         return None;
     }
     let value = line[end + 1..]
         .trim()
         .trim_end_matches([',', ';', '`'])
         .trim_matches(['"', '\'']);
-    let secret = value.chars().count() >= 16
-        && !value.contains(char::is_whitespace)
-        && !value.starts_with(['$', '<', '/', '~', '.', '{', '['])
-        && !value.contains("://")
+    let secret = value.len() >= 16
+        && value.chars().all(value_char)
+        && !value.starts_with(['/', '~'])
         && !placeholder(value)
-        && classes(value) >= 2
-        && entropy(value) >= 3.0;
+        && classes(value) >= 2;
     secret.then_some("password or key")
-}
-
-/// Shannon entropy of `s`, in bits per character.
-fn entropy(s: &str) -> f64 {
-    let mut counts = std::collections::HashMap::new();
-    for c in s.chars() {
-        *counts.entry(c).or_insert(0usize) += 1;
-    }
-    let n = s.chars().count() as f64;
-    counts
-        .values()
-        .map(|&k| {
-            let p = k as f64 / n;
-            -p * p.log2()
-        })
-        .sum()
 }

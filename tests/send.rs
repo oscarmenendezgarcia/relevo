@@ -219,7 +219,7 @@ async fn a_secret_is_refused_and_not_echoed() {
     let err = text(&out.stderr);
     assert!(
         err.starts_with(
-            "Error: SECRET_DETECTED: line 1 looks like a GitHub token. Nothing was sent"
+            "Error: SECRET_DETECTED: line 1 looks like a secret (GitHub token). Nothing was sent"
         ),
         "{err}"
     );

@@ -125,8 +125,8 @@ impl ApiError {
                 StatusCode::BAD_REQUEST,
                 "SECRET_DETECTED",
                 format!(
-                    "line {} looks like a {}. Nothing was sent: remove it and send again (say \
-                     where to find it instead, e.g. the team vault)",
+                    "line {} looks like a secret ({}). Nothing was sent: remove it and send \
+                     again (say where to find it instead, e.g. the team vault)",
                     found.line, found.kind
                 ),
             )

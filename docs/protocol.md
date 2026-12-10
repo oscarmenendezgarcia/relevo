@@ -103,19 +103,22 @@ Returns `{ "thread": "<id>", "kind": "direct" | "team" | "global", "note": "<id>
 
 ### Secrets
 
-`send` refuses a note whose text looks like it carries a token, a key or a password: `SECRET_DETECTED` (400), with `kind`, what it looks like, and `line`, where (from 1), and a message that says both and that nothing was sent: "line 3 looks like a GitHub token. Nothing was sent: remove it and send again (say where to find it instead, e.g. the team vault)". The secret itself is never answered or logged. It is refused, not masked: a masked note would reach its readers changed without its writer knowing. The check comes after the text's size and before anything else, so a refused note writes nothing and uses up no `key`. Release notes are the server's own and are not checked.
+`send` refuses a note whose text looks like it carries a token, a key or a password: `SECRET_DETECTED` (400), with `kind`, what it looks like, and `line`, where (from 1), and a message that says both and that nothing was sent: "line 3 looks like a secret (GitHub token). Nothing was sent: remove it and send again (say where to find it instead, e.g. the team vault)". The secret itself is never answered or logged. It is refused, not masked: a masked note would reach its readers changed without its writer knowing. The check comes after the request's own checks (its fields, the key's length, the text's size) and before anything is read or written, so a refused note writes nothing and uses up no `key`. Release notes are the server's own and are not checked.
 
-What it looks for, anywhere in the text, code included (a token starts at the start of the text or after a character that is not a letter, a digit, `_` or `-`):
+What it looks for, anywhere in the text, code included. A token starts at the start of the text or after a character that is not a letter, a digit, `_` or `-`, and what follows its prefix has two or more of upper case, lower case and digits (`sk-`: all three):
 
-- `sk-` and 20 or more of letters, digits, `_` and `-`, with upper case, lower case and digits among them: an *OpenAI or Anthropic key* (`sk-proj-…`, `sk-ant-…`).
+- `sk-` and 20 or more of letters, digits, `_` and `-`: an *OpenAI or Anthropic key* (`sk-proj-…`, `sk-ant-…`).
 - `ghp_`, `gho_`, `ghu_`, `ghs_` or `ghr_` and exactly 36 letters and digits, or `github_pat_` and 22 or more of letters, digits and `_`: a *GitHub token*.
-- `xoxa-`, `xoxb-`, `xoxp-` or `xoxr-` and 10 or more of letters, digits and `-`: a *Slack token*.
+- `glpat-` and 20 or more of letters, digits, `_` and `-`: a *GitLab token*.
+- `xoxa-`, `xoxb-`, `xoxp-` or `xoxr-` and 10 or more of letters, digits and `-`: a *Slack token*; `hooks.slack.com/services/` and 30 or more of letters, digits and `/`: a *Slack webhook*.
 - `AKIA` or `ASIA` and exactly 16 upper-case letters and digits: an *AWS access key*.
 - `AIza` and exactly 35 of letters, digits, `_` and `-`: a *Google API key*.
+- `sk_live_`, `sk_test_`, `rk_live_` or `rk_test_` and 20 or more letters and digits: a *Stripe key*.
+- `npm_` and exactly 36 letters and digits: an *npm token*; `hf_` and 30 or more: a *Hugging Face token*.
 - `rlv_` and 40 or more of letters, digits, `_` and `-`: a *Relevo token*.
-- `eyJ…` (10 or more), a dot, `eyJ…` (10 or more), a dot and 16 or more of letters, digits, `_` and `-`: a *JWT*.
-- A line `-----BEGIN … PRIVATE KEY-----` with, in one of the next four lines, 40 or more characters of base64 and nothing else: a *private key*. The line alone, as when talking about the format, is none.
-- A line that sets a value (`NAME=value`, `export NAME="value"`, `name: value`, after any spaces, `-`, `*`, `•`, `>` or backtick) whose name says it holds a secret (`PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `API_KEY`, `APIKEY`, `PRIVATE_KEY` or `ACCESS_KEY`, in any case, `-` and `.` read as `_`) and not where it is (`FILE`, `PATH`, `URL`, `URI`, `DIR`, `NAME`, `ENV`), and whose value, without quotes, has 16 or more characters, no spaces, two or more of upper case, lower case and digits, and at least 3 bits of entropy per character: a *password or key*. A value that names where to find it is none: one that starts with `$`, `<`, `/`, `~`, `.`, `{` or `[`, or holds `://`.
+- `eyJ…` (10 or more of letters, digits, `_` and `-`), a dot, `eyJ…` (10 or more), a dot and 16 or more: a *JWT*.
+- `-----BEGIN … PRIVATE KEY-----` ending its line, with, in one of the next four lines (a leading `>` or spaces aside), 40 or more characters of base64 and nothing else; or followed on the same line by `\n` written out and 40 or more characters of base64, as in a JSON string (a Google service account's file): a *private key*. The line alone, as when talking about the format, is none.
+- A line that sets a value (`NAME=value`, `export NAME="value"`, `name: value`, after any spaces, `-`, `*`, `•`, `>` or backtick) whose name, in upper case and without `_`, `-` and `.`, ends in `PASSWORD`, `PASSWD`, `SECRET`, `TOKEN`, `APIKEY`, `PRIVATEKEY`, `ACCESSKEY` or `SECRETKEY` (`DB_PASSWORD`, `githubToken`, `AWS_SECRET_ACCESS_KEY`), and whose value, without quotes, has 16 or more characters, only letters, digits and `+/=_-!@#%^&*~`, two or more of upper case, lower case and digits, and does not start with `/` or `~`: a *password or key*. So code that reads a secret from elsewhere (`password: process.env.DB_PASSWORD`, `token = getToken(user)`), a `$VAR`, a path or an address is none, and so is a name that only holds a secret word (`TOKENIZER_MODEL`, `PASSWORD_POLICY`).
 
 Except every *placeholder*: a token or value with `xxxx`, `****`, `example`, `changeme`, `placeholder`, `redacted` or `dummy` in it, in any case (`ghp_xxxx…`, `AKIA…EXAMPLE`), is none. Git hashes, UUIDs and SHA-256 sums in running text are none either. Only the admin can turn the filter off, for the whole server: `relevo serve --secret-filter false` (`RELEVO_SECRET_FILTER=false`). No note can skip it: agents would learn to.
 

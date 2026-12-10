@@ -4727,6 +4727,34 @@ fn fake_secrets() -> Vec<(String, &'static str)> {
             format!("  client_{}: {}", "secret", "Zt5yQ1wE3rT7uI9oP2aS"),
             "password or key",
         ),
+        (
+            format!(
+                "AWS_SECRET_ACCESS_{}={}",
+                "KEY", "wJalrXUtnFEMI/K7MDENG/bPxRfiCYzK8q2Lm"
+            ),
+            "password or key",
+        ),
+        (
+            format!(
+                "  \"private_key\": \"-----BEGIN {}\\n{}\\n-----END PRIVATE KEY-----\\n\",",
+                "PRIVATE KEY-----", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"
+            ),
+            "private key",
+        ),
+        (format!("sk_{}_{}", "live", mixed(24)), "Stripe key"),
+        (format!("gl{}-{}", "pat", mixed(20)), "GitLab token"),
+        (format!("np{}_{}", "m", mixed(36)), "npm token"),
+        (format!("h{}_{}", "f", mixed(34)), "Hugging Face token"),
+        (
+            format!(
+                "https://hooks.slack.com/{}/T0{}/B0{}/{}",
+                "services",
+                "ABCD1234",
+                "EFGH5678",
+                mixed(24)
+            ),
+            "Slack webhook",
+        ),
     ]
 }
 
@@ -4742,7 +4770,9 @@ async fn a_note_that_looks_like_it_carries_a_secret_is_refused_and_nothing_is_ke
         assert_eq!(v["error"]["line"], 3, "{secret}");
         let message = v["error"]["message"].as_str().unwrap();
         assert!(
-            message.starts_with(&format!("line 3 looks like a {kind}. Nothing was sent")),
+            message.starts_with(&format!(
+                "line 3 looks like a secret ({kind}). Nothing was sent"
+            )),
             "{message}"
         );
         // The answer never carries the secret, nor any part of its line.
@@ -4798,6 +4828,14 @@ async fn what_only_looks_like_a_secret_is_sent() {
         "@bob we use sk-learn-and-pandas-for-the-model now, see #431".to_string(),
         "@bob a JWT starts with eyJhbGciOiJIUzI1NiJ9 and has three parts".to_string(),
         "@bob the password is the one we said; it is supersecretpassword-ish".to_string(),
+        // Code that reads a secret from elsewhere, and names that only hold a secret word.
+        "@bob\npassword: process.env.DB_PASSWORD\npassword=os.environ[\"DB_PASSWORD\"]\nSECRET_KEY = config(\"SECRET_KEY\")".to_string(),
+        "@bob\napi_key: settings.ACME_API_KEY_V2\ntoken: localStorage.getItem(\"token\")\ntoken = getAccessTokenFromCache(userId2)".to_string(),
+        "@bob\n    access_token: Option<SecretString>,\n    api_token: Arc<Mutex<TokenCache>>,".to_string(),
+        "@bob\nTOKENIZER_MODEL=bert-base-uncased-v2\nPASSWORD_POLICY=MinLength12UpperLowerDigit\nPASSWORD_HASHER=django.contrib.auth.hashers.Argon2PasswordHasher".to_string(),
+        "@bob\nSECRET_MANAGER_PROJECT=acme-prod-123456\nTOKEN_VERSION=v2.3.4-rc1-build567\nmax_tokens: 4096tokensPerRequest\nsecretRef: myapp-secrets-prod2".to_string(),
+        "@bob\napi_key_id: 0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0\nsecret_arn: arn:aws:secretsmanager:eu-west-1:123456789012:secret:db\ntoken_audience: api.acme.com/v2/orders".to_string(),
+        "@bob\nTOKEN_EXPIRY: 3600\npassword_min_length: 16\ncontraseña: está en 1Password, en el vault del equipo".to_string(),
     ];
     for text in negatives {
         t.ok("ana", json!({ "text": text })).await;
