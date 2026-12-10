@@ -120,6 +120,10 @@ fn json(body: &[u8]) -> Value {
 }
 
 fn assert_security_headers(headers: &HeaderMap, what: &str) {
+    assert_headers(headers, "no-store", what);
+}
+
+fn assert_headers(headers: &HeaderMap, cache: &str, what: &str) {
     let get = |name: &str| {
         headers
             .get(name)
@@ -127,7 +131,7 @@ fn assert_security_headers(headers: &HeaderMap, what: &str) {
             .unwrap_or_else(|| panic!("{what}: no {name}"))
             .to_string()
     };
-    assert_eq!(get("cache-control"), "no-store", "{what}");
+    assert_eq!(get("cache-control"), cache, "{what}");
     let csp = get("content-security-policy");
     assert!(csp.starts_with("default-src 'self'"), "{what}: {csp}");
     assert!(csp.contains("img-src 'self' data:"), "{what}: {csp}");
@@ -214,8 +218,8 @@ async fn the_page_and_its_assets_need_no_key_and_carry_the_security_headers() {
     }
     let (_, _, page) = ask(&s.web, "GET", "/", &[]).await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains(r#"<script src="/app.js" defer></script>"#));
-    assert!(page.contains(r#"href="/favicon.svg""#));
+    assert!(page.contains(r#"<script src="/app.js?v="#));
+    assert!(page.contains(r#"href="/favicon.svg?v="#));
     // The key is never in the page: it lives in the address's fragment only.
     assert!(!page.contains(KEY));
     // The page is one column with Everyone first, a tablist, and no side bar.
@@ -228,11 +232,46 @@ async fn the_page_and_its_assets_need_no_key_and_carry_the_security_headers() {
     assert_eq!(font, include_bytes!("../assets/fonts/geist.woff2"));
     let (_, _, italic) = ask(&s.web, "GET", "/geist-italic.woff2", &[]).await;
     assert_eq!(italic, include_bytes!("../assets/fonts/geist-italic.woff2"));
-    assert!(page.contains(
-        r#"<link rel="preload" href="/geist.woff2" as="font" type="font/woff2" crossorigin>"#
-    ));
+    assert!(page.contains(r#"<link rel="preload" href="/geist.woff2?v="#));
     assert_eq!(page.matches("rel=\"preload\"").count(), 1);
     assert!(!page.contains("geist-italic"));
+}
+
+/// The page's files, asked for with the version the page names them with, may be kept a year;
+/// with any other version, or none, and the page itself, not at all.
+#[tokio::test]
+async fn only_the_files_of_this_version_may_be_kept() {
+    let s = setup().await;
+    let (_, _, page) = ask(&s.web, "GET", "/", &[]).await;
+    let page = String::from_utf8(page).unwrap();
+    let at = page.find("/app.css?v=").unwrap() + "/app.css?v=".len();
+    let version = &page[at..at + 12];
+    for file in [
+        "/app.js",
+        "/app.css",
+        "/favicon.svg",
+        "/mark.svg",
+        "/geist.woff2",
+        "/geist-italic.woff2",
+    ] {
+        let (status, headers, _) = ask(&s.web, "GET", &format!("{file}?v={version}"), &[]).await;
+        assert_eq!(status, StatusCode::OK, "{file}");
+        assert_headers(&headers, "max-age=31536000, immutable", file);
+        for other in [file.to_string(), format!("{file}?v=0123456789ab")] {
+            let (status, headers, _) = ask(&s.web, "GET", &other, &[]).await;
+            assert_eq!(status, StatusCode::OK, "{other}");
+            assert_security_headers(&headers, &other);
+        }
+    }
+    let (_, headers, _) = ask(&s.web, "GET", &format!("/?v={version}"), &[]).await;
+    assert_security_headers(&headers, "the page");
+    let (_, headers, _) = ask(&s.web, "GET", &format!("/nothing?v={version}"), &[]).await;
+    assert_security_headers(&headers, "no such file");
+    // The style names the fonts with the same version.
+    let (_, _, style) = ask(&s.web, "GET", "/app.css", &[]).await;
+    let style = String::from_utf8(style).unwrap();
+    assert!(style.contains(&format!("url(/geist.woff2?v={version})")));
+    assert!(style.contains(&format!("url(/geist-italic.woff2?v={version})")));
 }
 
 #[tokio::test]
