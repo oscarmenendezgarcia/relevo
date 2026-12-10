@@ -502,8 +502,8 @@ fn zone(offset: i64) -> String {
 }
 
 /// Note text as HTML, with the rules of `relevo web` (`parseNote` and `parseInline` in
-/// src/web/app.js, which this follows step by step): paragraphs and line breaks, fenced code,
-/// lists, inline code, bold, italic and mentions. Everything else is text, escaped; links stay
+/// src/web/app.js, which this follows step by step): paragraphs and line breaks, headings,
+/// fenced code, lists, inline code, bold, italic and mentions. Everything else is text, escaped; links stay
 /// text.
 pub(crate) mod render {
     use std::collections::HashMap;
@@ -544,7 +544,7 @@ pub(crate) mod render {
         run >= n && rest[run..].chars().all(space)
     }
 
-    /// `^ {0,3}#{1,6}([ \t].*)?$`: a heading's text, without its marks, the closing ones
+    /// `^ {0,3}#{1,6}([ \t][\s\S]*)?$`: a heading's text, without its marks, the closing ones
     /// (`## Plan ##`) and the spaces around (`heading` in app.js).
     fn heading(line: &str) -> Option<&str> {
         let rest = line.trim_start_matches(' ');
