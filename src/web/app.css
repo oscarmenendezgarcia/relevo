@@ -142,14 +142,9 @@ section + section { margin-top: 32px; }
 }
 .share::before { content: ""; width: 15px; height: 15px; flex: none; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
 .share.copied { color: var(--text); font-weight: 500; }
-.share.copied::before { --icon: var(--check); }
+.share.copied::before { --icon: var(--check); order: 1; } /* "Copied ✓" */
 .who .share { flex: none; align-self: center; height: 22px; min-width: 22px; justify-content: center; padding: 0 4px; margin-left: auto; opacity: 0; }
 .who .share + time { margin-left: 0; }
-/* In the row, "Copied ✓"; at the end of an open thread, "Copy link", then "✓ Copied" */
-.who .share.copied::before { order: 1; }
-.share.end:not(.copied)::before { display: none; }
-/* 12 px under the last note, as between notes, whatever comes before it */
-.card > .msg.link-end { margin-top: 12px; }
 .who .share:focus-visible, .card:focus-visible .who .share, .who .share.copied { opacity: 1; }
 /* A touch screen has no hover: always there, faint, with 44 px to tap */
 @media (hover: none), (pointer: coarse) {

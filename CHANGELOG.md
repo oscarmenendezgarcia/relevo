@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+**Also**
+- `relevo web`: one way to copy a thread's link, the icon on its row. An open thread no longer ends on *Copy link* as well.
+
 ## 0.9.1 (10-dec-2026)
 
 **`relevo web` reloads at once.**
