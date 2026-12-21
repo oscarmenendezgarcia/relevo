@@ -3,7 +3,7 @@
 //
 // Note text is untrusted, and never parsed as HTML: `parseNote` turns it into a small tree of
 // allowed nodes, and `toDom` builds DOM nodes from that tree with createElement and text nodes
-// only. Links stay text.
+// only. A link is an `<a>` only for http(s) and mailto addresses; any other stays text.
 'use strict';
 
 // ---------- the note renderer ----------
@@ -16,23 +16,65 @@ const TRAILING = /[.,;:!?)\-/']+$/;
 // A list item: `-`, `*` or `•`, a space, its text.
 const ITEM = /^ {0,3}[-*•] +(\S.*)$/;
 // A heading: one to six `#`, then a space, a tab or the end of the line.
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]([\s\S]*))?$/;
+const HEADING = /^ {0,3}(#{1,6})(?:[ \t]([\s\S]*))?$/;
+// A separator: three or more `-`, `*` or `_`, the same, spaces and tabs between.
+const RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+// A quote's line: `>` and the space after it, if any.
+const QUOTE = /^ {0,3}> ?/;
+// Quotes inside quotes, at most this deep; past it, `>` is text.
+const QUOTE_DEPTH = 3;
+// A table's line under its header: cells of `-`, with `:` for the alignment.
+const ALIGN = /^:?-+:?$/;
+// The addresses a link may have.
+const SAFE_URL = /^(?:https?:\/\/|mailto:)\S+$/i;
 
 /// A heading's text: without its marks, the closing ones (`## Plan ##`) and the spaces around;
 /// `null` when `line` is no heading (`#431`, `####### x`).
 function heading(line) {
   const m = HEADING.exec(line);
   if (!m) return null;
-  let text = (m[1] || '').replace(/[ \t]+$/, '');
+  let text = (m[2] || '').replace(/[ \t]+$/, '');
   const open = text.replace(/#+$/, '');
   if (open === '' || /[ \t]$/.test(open)) text = open;
   return text.replace(/^[ \t]+|[ \t]+$/g, '');
 }
 
-/// A note as a list of blocks: { t: 'p', children }, { t: 'pre', text } and { t: 'ul', children }
-/// (consecutive lines starting with `- `, `* ` or `• `, each a { t: 'li', children }). A heading
-/// (`#` to `######`) is a paragraph of its own, in bold: a quiet title, the size of the text.
-function parseNote(text) {
+/// A table line's cells, trimmed: without the `|` it starts and ends with, split at every other
+/// `|`; `\|` is a `|` inside a cell.
+function cells(line) {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const out = [];
+  let cell = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cell += '|';
+      i++;
+    } else if (s[i] === '|') {
+      out.push(cell.trim());
+      cell = '';
+    } else cell += s[i];
+  }
+  out.push(cell.trim());
+  return out;
+}
+
+/// The alignment of each column of the table whose header is line `i` (`''`, `'c'` or `'r'`), or
+/// null when no table starts there: a header with a `|`, and under it a line of as many cells,
+/// each `-` with or without `:`, with a `|` too.
+function tableAt(lines, i) {
+  if (!lines[i].includes('|') || i + 1 >= lines.length || !lines[i + 1].includes('|')) return null;
+  const marks = cells(lines[i + 1]);
+  if (!marks.every((m) => ALIGN.test(m)) || marks.length !== cells(lines[i]).length) return null;
+  return marks.map((m) => (m.endsWith(':') ? (m.startsWith(':') ? 'c' : 'r') : ''));
+}
+
+/// A note as a list of blocks: { t: 'p', children }, { t: 'pre', text }, { t: 'ul', children }
+/// (consecutive lines starting with `- `, `* ` or `• `, each a { t: 'li', children }), headings
+/// (`#` is an h3, `##` an h4, `###` to `######` an h5), { t: 'hr' }, { t: 'blockquote', children }
+/// (consecutive lines starting with `>`, as blocks of their own) and { t: 'table', children }.
+function parseNote(text, depth = 0) {
   const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   const blocks = [];
   let para = [];
@@ -57,7 +99,38 @@ function parseNote(text) {
     const head = heading(lines[i]);
     if (head !== null && !inCodeSpan(para, lines, i)) {
       endPara();
-      if (head) blocks.push({ t: 'p', children: [{ t: 'strong', children: parseInline(head) }] });
+      const level = Math.min(HEADING.exec(lines[i])[1].length, 3);
+      if (head) blocks.push({ t: 'h' + (level + 2), children: parseInline(head) });
+      continue;
+    }
+    if (RULE.test(lines[i]) && !inCodeSpan(para, lines, i)) {
+      endPara();
+      blocks.push({ t: 'hr' });
+      continue;
+    }
+    const align = tableAt(lines, i);
+    if (align && !inCodeSpan(para, lines, i)) {
+      endPara();
+      // As many cells as the header: those past it dropped, those missing empty.
+      const row = (line, cell) => {
+        const texts = cells(line);
+        return { t: 'tr', children: align.map((a, n) => ({ t: cell, cls: a, children: parseInline(texts[n] || '') })) };
+      };
+      const table = [{ t: 'thead', children: [row(lines[i], 'th')] }];
+      const body = [];
+      for (i += 2; i < lines.length && lines[i].trim() !== '' && lines[i].includes('|'); i++) body.push(row(lines[i], 'td'));
+      i--;
+      if (body.length) table.push({ t: 'tbody', children: body });
+      blocks.push({ t: 'table', children: table });
+      continue;
+    }
+    if (depth < QUOTE_DEPTH && QUOTE.test(lines[i]) && !inCodeSpan(para, lines, i)) {
+      endPara();
+      const quoted = [];
+      for (; i < lines.length && QUOTE.test(lines[i]); i++) quoted.push(lines[i].replace(QUOTE, ''));
+      i--;
+      const inner = parseNote(quoted.join('\n'), depth + 1);
+      if (inner.length) blocks.push({ t: 'blockquote', children: inner });
       continue;
     }
     const item = ITEM.exec(lines[i]);
@@ -113,14 +186,24 @@ function inCodeSpan(para, lines, i) {
   return closingTicks(rest.join('\n'), 0, open) >= 0;
 }
 
-/// One paragraph's inline nodes: text, br, code, strong, em and mention.
-function parseInline(s) {
+/// One paragraph's inline nodes: text, br, code, strong, em, mention and a (`[text](address)`,
+/// with an http(s) or mailto address; none inside another: `inLink`).
+function parseInline(s, inLink = false) {
   const out = [];
   let buf = '';
   const flush = () => {
     if (buf) out.push({ t: 'text', text: buf });
     buf = '';
   };
+  // The next `[`, `]` and `)` from where the last search began (Infinity: none), so that a long
+  // text full of `[` is not read again from each.
+  const next = (c, from) => {
+    const j = s.indexOf(c, from);
+    return j < 0 ? Infinity : j;
+  };
+  let open = -1;
+  let bracket = -1;
+  let paren = -1;
   let i = 0;
   while (i < s.length) {
     const c = s[i];
@@ -146,7 +229,7 @@ function parseInline(s) {
       const close = s.indexOf('**', i + 2);
       if (close > i + 2 && !/\s/.test(s[i + 2]) && !/\s/.test(s[close - 1])) {
         flush();
-        out.push({ t: 'strong', children: parseInline(s.slice(i + 2, close)) });
+        out.push({ t: 'strong', children: parseInline(s.slice(i + 2, close), inLink) });
         i = close + 2;
         continue;
       }
@@ -155,7 +238,7 @@ function parseInline(s) {
       const close = closingStar(s, i + 1);
       if (close > i + 1 && !/\s/.test(s[i + 1]) && !/\s/.test(s[close - 1])) {
         flush();
-        out.push({ t: 'em', children: parseInline(s.slice(i + 1, close)) });
+        out.push({ t: 'em', children: parseInline(s.slice(i + 1, close), inLink) });
         i = close + 1;
         continue;
       }
@@ -168,6 +251,21 @@ function parseInline(s) {
           flush();
           out.push({ t: 'mention', text: word });
           i += word.length;
+          continue;
+        }
+      }
+    }
+    if (c === '[' && !inLink) {
+      if (open <= i) open = next('[', i + 1);
+      if (bracket <= i) bracket = next(']', i + 1);
+      // The text is up to the first `]`, with no `[` in it: of `[a [b](…)`, `[b](…)` is the link.
+      if (bracket > i + 1 && bracket < open && s[bracket + 1] === '(') {
+        if (paren <= bracket) paren = next(')', bracket + 2);
+        const href = paren < Infinity ? s.slice(bracket + 2, paren) : '';
+        if (SAFE_URL.test(href)) {
+          flush();
+          out.push({ t: 'a', href, children: parseInline(s.slice(i + 1, bracket), true) });
+          i = paren + 1;
           continue;
         }
       }
@@ -210,9 +308,15 @@ function closingStar(s, from) {
   return -1;
 }
 
-const TAGS = { p: 'p', pre: 'pre', ul: 'ul', li: 'li', code: 'code', strong: 'strong', em: 'em', mention: 'span', br: 'br' };
+const TAGS = {
+  p: 'p', pre: 'pre', ul: 'ul', li: 'li', code: 'code', strong: 'strong', em: 'em', mention: 'span', br: 'br',
+  h3: 'h3', h4: 'h4', h5: 'h5', hr: 'hr', blockquote: 'blockquote', a: 'a',
+  table: 'table', thead: 'thead', tbody: 'tbody', tr: 'tr', th: 'th', td: 'td',
+};
 
-/// The DOM of a parsed note, built in `doc` with createElement and text nodes only.
+/// The DOM of a parsed note, built in `doc` with createElement and text nodes only. A table goes
+/// in a `div.table` that scrolls it sideways when it is wider than the note; a link opens in a new
+/// tab, and tells the address it goes to nothing of this page.
 function toDom(blocks, doc) {
   const frag = doc.createDocumentFragment();
   const add = (parent, node) => {
@@ -224,6 +328,18 @@ function toDom(blocks, doc) {
     if (!tag) return;
     const el = doc.createElement(tag);
     if (node.t === 'mention') el.className = 'mention';
+    if (node.cls) el.className = node.cls;
+    if (node.t === 'a') {
+      el.href = node.href;
+      el.rel = 'noopener noreferrer nofollow';
+      el.target = '_blank';
+    }
+    if (node.t === 'table') {
+      const box = doc.createElement('div');
+      box.className = 'table';
+      box.appendChild(el);
+      parent = parent.appendChild(box);
+    }
     if (node.t === 'pre') {
       const code = doc.createElement('code');
       code.textContent = node.text;
@@ -233,7 +349,7 @@ function toDom(blocks, doc) {
     } else if (node.children) {
       node.children.forEach((child) => add(el, child));
     }
-    parent.appendChild(el);
+    if (node.t !== 'table') parent.appendChild(el);
   };
   blocks.forEach((block) => add(frag, block));
   return frag;
@@ -305,27 +421,39 @@ function pickKey(hash, kept) {
 }
 
 /// A note as one paragraph, for a row's preview (the row clamps it to two lines): line breaks
-/// are spaces, and a code block is its first line as inline code.
+/// are spaces, a code block is its first line as inline code, a heading is its text in bold, a quote its
+/// text, a table its cells (` · ` between them), a separator nothing, and a link its text (the
+/// row is a button: nothing to press inside it).
 function preview(text) {
   const flat = (n) =>
-    n.t === 'br' ? { t: 'text', text: ' ' } : n.children ? Object.assign({}, n, { children: n.children.map(flat) }) : n;
+    n.t === 'br' ? [{ t: 'text', text: ' ' }]
+      : n.t === 'a' ? n.children.flatMap(flat)
+        : n.children ? [Object.assign({}, n, { children: n.children.flatMap(flat) })] : [n];
   const children = [];
-  parseNote(text).forEach((b) => {
+  const words = (nodes) => {
     if (children.length) children.push({ t: 'text', text: ' ' });
+    nodes.forEach((c) => children.push(...flat(c)));
+  };
+  const blocks = (list) => list.forEach((b) => {
+    if (b.t === 'hr') return;
+    if (b.t === 'blockquote') return blocks(b.children);
     if (b.t === 'pre') {
-      const lines = b.text.split('\n');
       // Its first line only; the row's own clamp says when there is more (two '…' read as a typo).
-      children.push({ t: 'code', text: lines[0] });
+      words([{ t: 'code', text: b.text.split('\n')[0] }]);
     } else if (b.t === 'ul') {
-      b.children.forEach((li, n) => {
-        if (n) children.push({ t: 'text', text: ' ' });
-        children.push({ t: 'text', text: '• ' });
-        li.children.forEach((c) => children.push(flat(c)));
-      });
+      b.children.forEach((li) => words([{ t: 'text', text: '• ' }].concat(li.children)));
+    } else if (b.t === 'table') {
+      b.children.forEach((part) => part.children.forEach((tr) => {
+        words(tr.children.flatMap((cell, n) => (n ? [{ t: 'text', text: ' · ' }] : []).concat(cell.children)));
+      }));
+    } else if (b.t === 'p') {
+      words(b.children);
     } else {
-      b.children.forEach((c) => children.push(flat(c)));
+      // A heading, in bold: still a title, at the size of the text
+      words([{ t: 'strong', children: b.children }]);
     }
   });
+  blocks(parseNote(text));
   return children.length ? [{ t: 'p', children }] : [];
 }
 
@@ -1118,7 +1246,8 @@ if (typeof document !== 'undefined') {
     }
 
     a.onclick = (e) => {
-      if (e.target.closest('.convo')) return;
+      // A link in the note opens its address, not the row
+      if (e.target.closest('.convo, a')) return;
       if (String(window.getSelection())) return;
       toggle(t.id);
     };
