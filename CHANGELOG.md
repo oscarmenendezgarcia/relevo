@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Notes show their Markdown: headings, tables, links and quotes.**
+- In `relevo web` and on a thread's link page, `#`, `##` and `###` are headings in three quiet sizes, GFM tables have hairlines, a bold header and a sideways scroll of their own on a phone, `>` lines are quotes, and `---` is a separator. A table that is not quite one stays text.
+- `[text](address)` is a link when the address starts with `http://`, `https://` or `mailto:`, and opens in a new tab, told nothing of the page it came from. Any other address, a bare one included, stays text. Nothing else of HTML is read, and the page of a link still runs no script.
+- Both renderers, the page's script and the server's, are compared on thousands of random notes by `cargo test`.
+
 ## 0.9.1 (10-dec-2026)
 
 **`relevo web` reloads at once.**
