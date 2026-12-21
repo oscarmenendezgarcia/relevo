@@ -110,10 +110,11 @@ function parseNote(text, depth = 0) {
     const align = tableAt(lines, i);
     if (align && !inCodeSpan(para, lines, i)) {
       endPara();
-      // As many cells as the header: those past it dropped, those missing empty.
+      // A row's own cells, those past the header's dropped; none added, so that a row of a few
+      // bytes is never drawn as thousands of empty cells.
       const row = (line, cell) => {
-        const texts = cells(line);
-        return { t: 'tr', children: align.map((a, n) => ({ t: cell, cls: a, children: parseInline(texts[n] || '') })) };
+        const texts = cells(line).slice(0, align.length);
+        return { t: 'tr', children: texts.map((text, n) => ({ t: cell, cls: align[n], children: parseInline(text) })) };
       };
       const table = [{ t: 'thead', children: [row(lines[i], 'th')] }];
       const body = [];

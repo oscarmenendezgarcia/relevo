@@ -728,17 +728,16 @@ pub(crate) mod render {
                 && !(para.open > 0 && closers.closes(i, para.open))
             {
                 para.end(out);
-                // As many cells as the header: those past it dropped, those missing empty.
+                // A row's own cells, those past the header's dropped; none added, so that a row
+                // of a few bytes is never drawn as thousands of empty cells.
                 let row = |line: &str, cell: &str, out: &mut String| {
-                    let texts = cells(line);
                     out.push_str("<tr>");
-                    for (n, a) in align.iter().enumerate() {
+                    for (text, a) in cells(line).iter().zip(&align) {
                         if a.is_empty() {
                             out.push_str(&format!("<{cell}>"));
                         } else {
                             out.push_str(&format!("<{cell} class=\"{a}\">"));
                         }
-                        let text = texts.get(n).map_or("", |t| t.as_str());
                         inline(&text.chars().collect::<Vec<_>>(), false, out);
                         out.push_str(&format!("</{cell}>"));
                     }
@@ -1429,6 +1428,12 @@ mod tests {
             "<div class=\"table\"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>\
              <tr><td><code>x | y</code></td><td>2</td></tr></tbody></table></div><p>only</p>"
         );
+        // A short row is not filled in: its own cells only.
+        assert_eq!(
+            html("| a | b |\n|---|---|\n| 1 |"),
+            "<div class=\"table\"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>\
+             <tr><td>1</td></tr></tbody></table></div>"
+        );
         assert_eq!(
             html("|a|\n|-|"),
             "<div class=\"table\"><table><thead><tr><th>a</th></tr></thead></table></div>"
@@ -1534,6 +1539,15 @@ mod tests {
         html(&"[a](".repeat(16 * 1024));
         html(&"[a](https://x ".repeat(5 * 1024));
         html(&"| a |\n".repeat(16 * 1024));
+        // A wide header and rows of a single `|`: the HTML stays the size of the note, not of
+        // its columns times its rows.
+        let wide = format!(
+            "{}\n{}\n{}",
+            "|".repeat(10_001),
+            "-|".repeat(10_000),
+            "|\n".repeat(16_000)
+        );
+        assert!(html(&wide).len() < 20 * wide.len());
         assert!(started.elapsed() < std::time::Duration::from_millis(500));
     }
 

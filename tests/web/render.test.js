@@ -173,6 +173,15 @@ check('tables: a header, a line of -, rows; anything else stays text', () => {
     render('a | b\n--|--\n`x \\| y` | 2 | 3\nonly').html,
     '<div.table><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><code>x | y</code></td><td>2</td></tr></tbody></table></div><p>only</p>'
   );
+  // A short row is not filled in: its own cells only.
+  assert.equal(
+    render('| a | b |\n|---|---|\n| 1 |').html,
+    '<div.table><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div>'
+  );
+  // A wide header and rows of a single `|`: as many nodes as the note has cells, not its columns
+  // times its rows.
+  const wide = '|'.repeat(10001) + '\n' + '-|'.repeat(10000) + '\n' + '|\n'.repeat(16000);
+  assert.ok(render(wide).tags.length < 2 * wide.length);
   assert.equal(render('|a|\n|-|').html, '<div.table><table><thead><tr><th>a</th></tr></thead></table></div>');
   for (const [text, out] of [
     ['| a | b |\n| c | d |', '<p>| a | b |<br></br>| c | d |</p>'],
