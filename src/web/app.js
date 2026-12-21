@@ -25,18 +25,18 @@ const QUOTE = /^ {0,3}> ?/;
 const QUOTE_DEPTH = 3;
 // A table's line under its header: cells of `-`, with `:` for the alignment.
 const ALIGN = /^:?-+:?$/;
-// The addresses a link may have.
-const SAFE_URL = /^(?:https?:\/\/|mailto:)\S+$/i;
+// The addresses a link may have: no space, and no `(` (the address ends at the first `)`).
+const SAFE_URL = /^(?:https?:\/\/|mailto:)[^\s(]+$/i;
 
-/// A heading's text: without its marks, the closing ones (`## Plan ##`) and the spaces around;
-/// `null` when `line` is no heading (`#431`, `####### x`).
+/// A heading's number of marks, and its text without them, the closing ones (`## Plan ##`) and
+/// the spaces around; `null` when `line` is no heading (`#431`, `####### x`).
 function heading(line) {
   const m = HEADING.exec(line);
   if (!m) return null;
   let text = (m[2] || '').replace(/[ \t]+$/, '');
   const open = text.replace(/#+$/, '');
   if (open === '' || /[ \t]$/.test(open)) text = open;
-  return text.replace(/^[ \t]+|[ \t]+$/g, '');
+  return { marks: m[1].length, text: text.replace(/^[ \t]+|[ \t]+$/g, '') };
 }
 
 /// A table line's cells, trimmed: without the `|` it starts and ends with, split at every other
@@ -99,8 +99,7 @@ function parseNote(text, depth = 0) {
     const head = heading(lines[i]);
     if (head !== null && !inCodeSpan(para, lines, i)) {
       endPara();
-      const level = Math.min(HEADING.exec(lines[i])[1].length, 3);
-      if (head) blocks.push({ t: 'h' + (level + 2), children: parseInline(head) });
+      if (head.text) blocks.push({ t: 'h' + (Math.min(head.marks, 3) + 2), children: parseInline(head.text) });
       continue;
     }
     if (RULE.test(lines[i]) && !inCodeSpan(para, lines, i)) {
@@ -195,13 +194,12 @@ function parseInline(s, inLink = false) {
     if (buf) out.push({ t: 'text', text: buf });
     buf = '';
   };
-  // The next `[`, `]` and `)` from where the last search began (Infinity: none), so that a long
-  // text full of `[` is not read again from each.
+  // The next `]` and `)` from where the last search began (Infinity: none), so that a long text
+  // full of `[` is not read again from each.
   const next = (c, from) => {
     const j = s.indexOf(c, from);
     return j < 0 ? Infinity : j;
   };
-  let open = -1;
   let bracket = -1;
   let paren = -1;
   let i = 0;
@@ -256,7 +254,7 @@ function parseInline(s, inLink = false) {
       }
     }
     if (c === '[' && !inLink) {
-      if (open <= i) open = next('[', i + 1);
+      const open = next('[', i + 1);
       if (bracket <= i) bracket = next(']', i + 1);
       // The text is up to the first `]`, with no `[` in it: of `[a [b](…)`, `[b](…)` is the link.
       if (bracket > i + 1 && bracket < open && s[bracket + 1] === '(') {
@@ -327,6 +325,7 @@ function toDom(blocks, doc) {
     const tag = TAGS[node.t];
     if (!tag) return;
     const el = doc.createElement(tag);
+    let out = el;
     if (node.t === 'mention') el.className = 'mention';
     if (node.cls) el.className = node.cls;
     if (node.t === 'a') {
@@ -335,10 +334,9 @@ function toDom(blocks, doc) {
       el.target = '_blank';
     }
     if (node.t === 'table') {
-      const box = doc.createElement('div');
-      box.className = 'table';
-      box.appendChild(el);
-      parent = parent.appendChild(box);
+      out = doc.createElement('div');
+      out.className = 'table';
+      out.appendChild(el);
     }
     if (node.t === 'pre') {
       const code = doc.createElement('code');
@@ -349,7 +347,7 @@ function toDom(blocks, doc) {
     } else if (node.children) {
       node.children.forEach((child) => add(el, child));
     }
-    if (node.t !== 'table') parent.appendChild(el);
+    parent.appendChild(out);
   };
   blocks.forEach((block) => add(frag, block));
   return frag;
@@ -443,9 +441,8 @@ function preview(text) {
     } else if (b.t === 'ul') {
       b.children.forEach((li) => words([{ t: 'text', text: '• ' }].concat(li.children)));
     } else if (b.t === 'table') {
-      b.children.forEach((part) => part.children.forEach((tr) => {
-        words(tr.children.flatMap((cell, n) => (n ? [{ t: 'text', text: ' · ' }] : []).concat(cell.children)));
-      }));
+      const cells = b.children.flatMap((part) => part.children.flatMap((tr) => tr.children));
+      words(cells.flatMap((cell, n) => (n ? [{ t: 'text', text: ' · ' }] : []).concat(cell.children)));
     } else if (b.t === 'p') {
       words(b.children);
     } else {

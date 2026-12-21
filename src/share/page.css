@@ -99,16 +99,17 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
 .md pre { font-family: var(--mono); font-size: 12.5px; background: var(--soft); border-radius: 6px; padding: 8px 10px; margin: 6px 0; overflow-x: auto; }
 .md pre code { padding: 0; }
 .mention { color: var(--mention); }
-/* Headings: a short scale, under the author's name and the page's own titles, which stay the
+/* Headings: never larger than the text, so the author's name and the page's own titles stay the
    loudest; room above to start a part, little below */
-.md h3, .md h4, .md h5 { margin: 14px 0 4px; font-size: 15px; font-weight: 600; line-height: 1.4; color: var(--text); }
-.md h3 { font-size: 16.5px; }
+.md h3, .md h4, .md h5 { margin: 14px 0 4px; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--text); }
+.md h3 { font-size: 15px; }
 .md h5 { color: var(--body); }
 .md > :first-child { margin-top: 0; }
 /* A separator: a hairline, with a paragraph's room on either side */
 .md hr { border: 0; border-top: 1px solid var(--rule); margin: 12px 0; }
 /* A quote: a bar beside it, its text a step quieter */
 .md blockquote { margin: 6px 0; padding-left: 12px; border-left: 2px solid var(--rule); color: var(--body); }
+.md blockquote > :last-child { margin-bottom: 0; }
 /* A link: the text's colour, underlined, the line firmer under the mouse */
 .md a { color: inherit; text-decoration: underline 1px color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 3px; }
 .md a:hover { text-decoration-color: currentColor; }
@@ -116,7 +117,7 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--soft); pad
    wider than the note; its cells wrap, but not to a sliver */
 .md .table { margin: 8px 0; overflow-x: auto; }
 .md table { border-collapse: collapse; font-size: 13.5px; line-height: 1.45; overflow-wrap: normal; }
-.md th, .md td { border: 1px solid var(--rule); padding: 5px 10px; text-align: left; vertical-align: top; min-width: 7em; }
+.md th, .md td { border: 1px solid var(--rule); padding: 5px 10px; text-align: left; vertical-align: top; min-width: 4em; }
 .md th { font-weight: 600; background: var(--soft); }
 .md .c { text-align: center; }
 .md .r { text-align: right; font-variant-numeric: tabular-nums; }

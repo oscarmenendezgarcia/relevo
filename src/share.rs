@@ -643,7 +643,8 @@ pub(crate) mod render {
         )
     }
 
-    /// `^(?:https?:\/\/|mailto:)\S+$`, any case: an address a link may have.
+    /// `^(?:https?:\/\/|mailto:)[^\s(]+$`, any case: an address a link may have (it ends at the
+    /// first `)`, so one with a `(` would be cut short).
     fn safe_url(s: &[char]) -> bool {
         let start: String = s.iter().take(8).collect::<String>().to_ascii_lowercase();
         let Some(scheme) = ["https://", "http://", "mailto:"]
@@ -652,7 +653,7 @@ pub(crate) mod render {
         else {
             return false;
         };
-        s.len() > scheme.len() && !s.iter().any(|&c| space(c))
+        s.len() > scheme.len() && !s.iter().any(|&c| space(c) || c == '(')
     }
 
     /// `^ {0,3}[-*•] +(\S.*)$`: the item's text.
@@ -984,9 +985,9 @@ pub(crate) mod render {
             out.push_str(&escape(buf));
             buf.clear();
         };
-        // The next `[`, `]` and `)` from where the last search began (`usize::MAX`: none), as in
+        // The next `]` and `)` from where the last search began (`usize::MAX`: none), as in
         // app.js: a long text full of `[` is not read again from each.
-        let (mut open, mut bracket, mut paren) = (0, 0, 0);
+        let (mut bracket, mut paren) = (0, 0);
         let mut i = 0;
         while i < s.len() {
             let c = s[i];
@@ -1057,9 +1058,7 @@ pub(crate) mod render {
                 continue;
             }
             if c == '[' && !in_link {
-                if open <= i {
-                    open = next(s, '[', i + 1);
-                }
+                let open = next(s, '[', i + 1);
                 if bracket <= i {
                     bracket = next(s, ']', i + 1);
                 }
@@ -1357,6 +1356,7 @@ mod tests {
             "[x](//evil.example)",
             "[x](/relative)",
             "[x](https://x.y z)",
+            "[Rust](https://w.org/Rust_(language))",
             "[x](https://)",
             "[](https://x.y)",
             "[x] (https://x.y)",

@@ -149,7 +149,7 @@ check('links: http(s) and mailto only, opened apart and told nothing; any other 
   for (const text of [
     '[x](javascript:alert(1))', '[x](JavaScript:alert(1))', '[x]( https://x.y)', '[x](\u0001javascript:alert(1))',
     '[x](data:text/html,<script>alert(1)</script>)', '[x](vbscript:msgbox(1))', '[x](//evil.example)', '[x](/relative)',
-    '[x](https://x.y z)', '[x](https://)', '[](https://x.y)', '[x] (https://x.y)', 'see https://evil.example/?a=<x>',
+    '[x](https://x.y z)', '[Rust](https://w.org/Rust_(language))', '[x](https://)', '[](https://x.y)', '[x] (https://x.y)', 'see https://evil.example/?a=<x>',
   ]) {
     const r = render(text);
     assert.ok(!r.tags.includes('a'), text + ': ' + r.html);
@@ -184,7 +184,7 @@ check('tables: a header, a line of -, rows; anything else stays text', () => {
     assert.equal(render(text).html, out, JSON.stringify(text));
   }
   // In a row's preview, its cells, a dot between them.
-  assert.equal(show(toDom(preview('Tools:\n| a | b |\n|---|---|\n| 1 | 2 |'), fakeDocument())), '<p>Tools: a · b 1 · 2</p>');
+  assert.equal(show(toDom(preview('Tools:\n| a | b |\n|---|---|\n| 1 | 2 |'), fakeDocument())), '<p>Tools: a · b · 1 · 2</p>');
 });
 
 // The cases of quotes_and_separators() in src/share.rs.
