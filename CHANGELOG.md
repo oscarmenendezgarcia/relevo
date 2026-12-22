@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.2 (22-dec-2026)
 
 **Notes show their Markdown: headings, tables, links and quotes.**
 - In `relevo web` and on a thread's link page, `#`, `##` and `###` are headings in three quiet sizes, GFM tables have hairlines, a bold header and a sideways scroll of their own on a phone, `>` lines are quotes, and `---` is a separator. A table that is not quite one stays text.
@@ -8,6 +8,7 @@
 
 **Also**
 - `relevo web`: one way to copy a thread's link, the icon on its row. An open thread no longer ends on *Copy link* as well.
+- The database stays at layout 12.
 
 ## 0.9.1 (10-dec-2026)
 
