@@ -503,8 +503,8 @@ fn zone(offset: i64) -> String {
 
 /// Note text as HTML, with the rules of `relevo web` (`parseNote` and `parseInline` in
 /// src/web/app.js, which this follows step by step): paragraphs and line breaks, headings,
-/// fenced code, lists, inline code, bold, italic and mentions. Everything else is text, escaped; links stay
-/// text.
+/// fenced code, lists, separators, quotes, tables, inline code, bold, italic, mentions and links
+/// to http(s) and mailto addresses. Everything else is text, escaped.
 pub(crate) mod render {
     use std::collections::HashMap;
 
@@ -544,9 +544,9 @@ pub(crate) mod render {
         run >= n && rest[run..].chars().all(space)
     }
 
-    /// `^ {0,3}#{1,6}([ \t][\s\S]*)?$`: a heading's text, without its marks, the closing ones
-    /// (`## Plan ##`) and the spaces around (`heading` in app.js).
-    fn heading(line: &str) -> Option<&str> {
+    /// `^ {0,3}(#{1,6})([ \t][\s\S]*)?$`: a heading's number of marks, and its text without
+    /// them, the closing ones (`## Plan ##`) and the spaces around (`heading` in app.js).
+    fn heading(line: &str) -> Option<(usize, &str)> {
         let rest = line.trim_start_matches(' ');
         if line.len() - rest.len() > 3 {
             return None;
@@ -561,7 +561,99 @@ pub(crate) mod render {
         if open.is_empty() || open.ends_with([' ', '\t']) {
             text = open;
         }
-        Some(text.trim_matches([' ', '\t']))
+        Some((marks, text.trim_matches([' ', '\t'])))
+    }
+
+    /// `^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$`: a separator.
+    fn rule(line: &str) -> bool {
+        let rest = line.trim_start_matches(' ');
+        if line.len() - rest.len() > 3 {
+            return false;
+        }
+        let Some(c) = rest.chars().next().filter(|c| "-*_".contains(*c)) else {
+            return false;
+        };
+        rest.chars().all(|x| x == c || x == ' ' || x == '\t')
+            && rest.chars().filter(|&x| x == c).count() >= 3
+    }
+
+    /// `^ {0,3}> ?`: a quote's line, without its marker.
+    fn quote(line: &str) -> Option<&str> {
+        let rest = line.trim_start_matches(' ');
+        if line.len() - rest.len() > 3 {
+            return None;
+        }
+        let rest = rest.strip_prefix('>')?;
+        Some(rest.strip_prefix(' ').unwrap_or(rest))
+    }
+
+    /// Quotes inside quotes, at most this deep; past it, `>` is text.
+    const QUOTE_DEPTH: usize = 3;
+
+    /// A table line's cells, trimmed (`cells` in app.js).
+    fn cells(line: &str) -> Vec<String> {
+        let mut s = trim(line);
+        s = s.strip_prefix('|').unwrap_or(s);
+        if s.ends_with('|') && !s.ends_with("\\|") {
+            s = &s[..s.len() - 1];
+        }
+        let mut out = Vec::new();
+        let mut cell = String::new();
+        let mut chars = s.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\\' && chars.peek() == Some(&'|') {
+                cell.push('|');
+                chars.next();
+            } else if c == '|' {
+                out.push(trim(&cell).to_string());
+                cell.clear();
+            } else {
+                cell.push(c);
+            }
+        }
+        out.push(trim(&cell).to_string());
+        out
+    }
+
+    /// The alignment of each column of the table whose header is line `i` (`""`, `"c"` or `"r"`),
+    /// if one starts there (`tableAt` in app.js).
+    fn table_at(lines: &[&str], i: usize) -> Option<Vec<&'static str>> {
+        if !lines[i].contains('|') || i + 1 >= lines.len() || !lines[i + 1].contains('|') {
+            return None;
+        }
+        let marks = cells(lines[i + 1]);
+        // `^:?-+:?$`
+        let dashes = |m: &str| {
+            let m = m.strip_prefix(':').unwrap_or(m);
+            let m = m.strip_suffix(':').unwrap_or(m);
+            !m.is_empty() && m.chars().all(|c| c == '-')
+        };
+        if !marks.iter().all(|m| dashes(m)) || marks.len() != cells(lines[i]).len() {
+            return None;
+        }
+        Some(
+            marks
+                .iter()
+                .map(|m| match (m.starts_with(':'), m.ends_with(':')) {
+                    (true, true) => "c",
+                    (false, true) => "r",
+                    _ => "",
+                })
+                .collect(),
+        )
+    }
+
+    /// `^(?:https?:\/\/|mailto:)[^\s(]+$`, any case: an address a link may have (it ends at the
+    /// first `)`, so one with a `(` would be cut short).
+    fn safe_url(s: &[char]) -> bool {
+        let start: String = s.iter().take(8).collect::<String>().to_ascii_lowercase();
+        let Some(scheme) = ["https://", "http://", "mailto:"]
+            .into_iter()
+            .find(|p| start.starts_with(p))
+        else {
+            return false;
+        };
+        s.len() > scheme.len() && !s.iter().any(|&c| space(c) || c == '(')
     }
 
     /// `^ {0,3}[-*•] +(\S.*)$`: the item's text.
@@ -582,8 +674,14 @@ pub(crate) mod render {
     /// A note as HTML.
     pub fn html(text: &str) -> String {
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        let lines: Vec<&str> = text.split('\n').collect();
         let mut out = String::new();
+        blocks(&text, 0, &mut out);
+        out
+    }
+
+    /// The blocks of `text`, inside `depth` quotes.
+    fn blocks(text: &str, depth: usize, out: &mut String) {
+        let lines: Vec<&str> = text.split('\n').collect();
         let mut para = Para::default();
         let mut closers = Closers {
             lines: &lines,
@@ -592,7 +690,7 @@ pub(crate) mod render {
         let mut i = 0;
         while i < lines.len() {
             if let Some(mark) = fence(lines[i]) {
-                para.end(&mut out);
+                para.end(out);
                 let mut code = Vec::new();
                 i += 1;
                 while i < lines.len() && !closes(lines[i], mark) {
@@ -607,20 +705,82 @@ pub(crate) mod render {
             }
             // Neither a heading nor an item inside an inline code span the paragraph opened and
             // a later line of it closes.
-            if let Some(head) = heading(lines[i])
+            if let Some((marks, head)) = heading(lines[i])
                 && !(para.open > 0 && closers.closes(i, para.open))
             {
-                para.end(&mut out);
+                para.end(out);
                 if !head.is_empty() {
-                    out.push_str("<p><strong>");
-                    inline(&head.chars().collect::<Vec<_>>(), &mut out);
-                    out.push_str("</strong></p>");
+                    let tag = format!("h{}", marks.min(3) + 2);
+                    out.push_str(&format!("<{tag}>"));
+                    inline(&head.chars().collect::<Vec<_>>(), false, out);
+                    out.push_str(&format!("</{tag}>"));
                 }
                 i += 1;
                 continue;
             }
+            if rule(lines[i]) && !(para.open > 0 && closers.closes(i, para.open)) {
+                para.end(out);
+                out.push_str("<hr>");
+                i += 1;
+                continue;
+            }
+            if let Some(align) = table_at(&lines, i)
+                && !(para.open > 0 && closers.closes(i, para.open))
+            {
+                para.end(out);
+                // A row's own cells, those past the header's dropped; none added, so that a row
+                // of a few bytes is never drawn as thousands of empty cells.
+                let row = |line: &str, cell: &str, out: &mut String| {
+                    out.push_str("<tr>");
+                    for (text, a) in cells(line).iter().zip(&align) {
+                        if a.is_empty() {
+                            out.push_str(&format!("<{cell}>"));
+                        } else {
+                            out.push_str(&format!("<{cell} class=\"{a}\">"));
+                        }
+                        inline(&text.chars().collect::<Vec<_>>(), false, out);
+                        out.push_str(&format!("</{cell}>"));
+                    }
+                    out.push_str("</tr>");
+                };
+                out.push_str("<div class=\"table\"><table><thead>");
+                row(lines[i], "th", out);
+                out.push_str("</thead>");
+                i += 2;
+                let mut body = String::new();
+                while i < lines.len() && !trim(lines[i]).is_empty() && lines[i].contains('|') {
+                    row(lines[i], "td", &mut body);
+                    i += 1;
+                }
+                if !body.is_empty() {
+                    out.push_str("<tbody>");
+                    out.push_str(&body);
+                    out.push_str("</tbody>");
+                }
+                out.push_str("</table></div>");
+                continue;
+            }
+            if depth < QUOTE_DEPTH
+                && quote(lines[i]).is_some()
+                && !(para.open > 0 && closers.closes(i, para.open))
+            {
+                para.end(out);
+                let mut quoted = Vec::new();
+                while let Some(line) = lines.get(i).and_then(|l| quote(l)) {
+                    quoted.push(line);
+                    i += 1;
+                }
+                let mut inner = String::new();
+                blocks(&quoted.join("\n"), depth + 1, &mut inner);
+                if !inner.is_empty() {
+                    out.push_str("<blockquote>");
+                    out.push_str(&inner);
+                    out.push_str("</blockquote>");
+                }
+                continue;
+            }
             if item(lines[i]).is_some() && !(para.open > 0 && closers.closes(i, para.open)) {
-                para.end(&mut out);
+                para.end(out);
                 let mut items: Vec<Vec<&str>> = Vec::new();
                 while i < lines.len() {
                     if let Some(text) = item(lines[i]) {
@@ -639,21 +799,20 @@ pub(crate) mod render {
                 out.push_str("<ul>");
                 for item in items {
                     out.push_str("<li>");
-                    inline(&item.join("\n").chars().collect::<Vec<_>>(), &mut out);
+                    inline(&item.join("\n").chars().collect::<Vec<_>>(), false, out);
                     out.push_str("</li>");
                 }
                 out.push_str("</ul>");
                 continue;
             }
             if trim(lines[i]).is_empty() {
-                para.end(&mut out);
+                para.end(out);
             } else {
                 para.push(lines[i]);
             }
             i += 1;
         }
-        para.end(&mut out);
-        out
+        para.end(out);
     }
 
     /// The paragraph so far, and the run of backticks it opened and has not closed (`open`, its
@@ -700,7 +859,7 @@ pub(crate) mod render {
         fn end(&mut self, out: &mut String) {
             if !self.text.is_empty() {
                 out.push_str("<p>");
-                inline(&self.text, out);
+                inline(&self.text, false, out);
                 out.push_str("</p>");
             }
             *self = Para::default();
@@ -810,13 +969,24 @@ pub(crate) mod render {
         (end >= 3 && s[1].is_ascii_alphanumeric() && kept >= 1).then_some(end)
     }
 
-    /// One paragraph's inline HTML: text, line breaks, code, bold, italic and mentions.
-    fn inline(s: &[char], out: &mut String) {
+    /// The first `c` in `s` from `from` on; `usize::MAX` if none.
+    fn next(s: &[char], c: char, from: usize) -> usize {
+        s.get(from..)
+            .and_then(|rest| rest.iter().position(|&x| x == c))
+            .map_or(usize::MAX, |at| from + at)
+    }
+
+    /// One paragraph's inline HTML: text, line breaks, code, bold, italic, mentions and links
+    /// (none inside another: `in_link`).
+    fn inline(s: &[char], in_link: bool, out: &mut String) {
         let mut buf = String::new();
         let flush = |buf: &mut String, out: &mut String| {
             out.push_str(&escape(buf));
             buf.clear();
         };
+        // The next `]` and `)` from where the last search began (`usize::MAX`: none), as in
+        // app.js: a long text full of `[` is not read again from each.
+        let (mut bracket, mut paren) = (0, 0);
         let mut i = 0;
         while i < s.len() {
             let c = s[i];
@@ -855,7 +1025,7 @@ pub(crate) mod render {
             {
                 flush(&mut buf, out);
                 out.push_str("<strong>");
-                inline(&s[i + 2..close], out);
+                inline(&s[i + 2..close], in_link, out);
                 out.push_str("</strong>");
                 i = close + 2;
                 continue;
@@ -870,7 +1040,7 @@ pub(crate) mod render {
             {
                 flush(&mut buf, out);
                 out.push_str("<em>");
-                inline(&s[i + 1..close], out);
+                inline(&s[i + 1..close], in_link, out);
                 out.push_str("</em>");
                 i = close + 1;
                 continue;
@@ -885,6 +1055,32 @@ pub(crate) mod render {
                 out.push_str("</span>");
                 i += len;
                 continue;
+            }
+            if c == '[' && !in_link {
+                let open = next(s, '[', i + 1);
+                if bracket <= i {
+                    bracket = next(s, ']', i + 1);
+                }
+                if bracket != usize::MAX
+                    && bracket > i + 1
+                    && bracket < open
+                    && s.get(bracket + 1) == Some(&'(')
+                {
+                    if paren <= bracket {
+                        paren = next(s, ')', bracket + 2);
+                    }
+                    if paren != usize::MAX && safe_url(&s[bracket + 2..paren]) {
+                        flush(&mut buf, out);
+                        out.push_str(&format!(
+                            "<a href=\"{}\" rel=\"noopener noreferrer nofollow\" target=\"_blank\">",
+                            escape(&s[bracket + 2..paren].iter().collect::<String>())
+                        ));
+                        inline(&s[i + 1..bracket], true, out);
+                        out.push_str("</a>");
+                        i = paren + 1;
+                        continue;
+                    }
+                }
             }
             if c == '\n' {
                 flush(&mut buf, out);
@@ -1094,41 +1290,107 @@ mod tests {
         }
     }
 
+    /// A link is an `<a>` to an http(s) or mailto address, opened apart and told nothing of the
+    /// page; any other address, a bare one included, stays text. `links()` in
+    /// tests/web/render.test.js has these cases.
     #[test]
-    fn links_are_text() {
-        assert_eq!(
-            html("see https://evil.example/?a=<x> and [x](javascript:alert(1))"),
-            "<p>see https://evil.example/?a=&lt;x&gt; and [x](javascript:alert(1))</p>"
-        );
+    fn links() {
+        let a = |href: &str, text: &str| {
+            format!(
+                "<a href=\"{href}\" rel=\"noopener noreferrer nofollow\" target=\"_blank\">{text}</a>"
+            )
+        };
+        for (text, out) in [
+            (
+                "see [the PR](https://github.com/o/r/pull/69).".to_string(),
+                format!(
+                    "<p>see {}.</p>",
+                    a("https://github.com/o/r/pull/69", "the PR")
+                ),
+            ),
+            (
+                "[**Docs** `x` @ana](HTTP://x.y/a?b=1&c=2)".to_string(),
+                format!(
+                    "<p>{}</p>",
+                    a(
+                        "HTTP://x.y/a?b=1&amp;c=2",
+                        "<strong>Docs</strong> <code>x</code> <span class=\"mention\">@ana</span>"
+                    )
+                ),
+            ),
+            (
+                "[mail](mailto:ana@x.y)".to_string(),
+                format!("<p>{}</p>", a("mailto:ana@x.y", "mail")),
+            ),
+            // The address is an attribute, escaped: no way out of its quotes.
+            (
+                "[x](https://x.y/\"onmouseover='alert`1`'<b>)".to_string(),
+                format!(
+                    "<p>{}</p>",
+                    a(
+                        "https://x.y/&quot;onmouseover=&#39;alert`1`&#39;&lt;b&gt;",
+                        "x"
+                    )
+                ),
+            ),
+            // No link inside a link: the inner one stays text.
+            (
+                "[a [b](https://b.c) c](https://d.e)".to_string(),
+                "<p>[a <a href=\"https://b.c\" rel=\"noopener noreferrer nofollow\" \
+                 target=\"_blank\">b</a> c](https://d.e)</p>"
+                    .to_string(),
+            ),
+        ] {
+            assert_eq!(html(&text), out, "{text:?}");
+        }
+        // Text, all of them: other schemes, however written; spaces; nothing after the scheme;
+        // empty text; a bare address.
+        for text in [
+            "[x](javascript:alert(1))",
+            "[x](JavaScript:alert(1))",
+            "[x]( https://x.y)",
+            "[x](\u{1}javascript:alert(1))",
+            "[x](data:text/html,<script>alert(1)</script>)",
+            "[x](vbscript:msgbox(1))",
+            "[x](//evil.example)",
+            "[x](/relative)",
+            "[x](https://x.y z)",
+            "[Rust](https://w.org/Rust_(language))",
+            "[x](https://)",
+            "[](https://x.y)",
+            "[x] (https://x.y)",
+            "see https://evil.example/?a=<x>",
+        ] {
+            let out = html(text);
+            assert!(!out.contains("<a"), "{text:?}: {out}");
+            assert!(
+                !out.contains("<script") && !out.contains("<x>"),
+                "{text:?}: {out}"
+            );
+        }
     }
 
-    /// `#` to `######` and a space, a tab or the end of the line: a paragraph in bold, without
-    /// the marks, the closing ones or the spaces around. `heading()` in tests/web/render.test.js
-    /// has these cases.
+    /// `#` to `######` and a space, a tab or the end of the line: a heading, without the marks,
+    /// the closing ones or the spaces around; `#` an h3, `##` an h4, the rest an h5.
+    /// `heading()` in tests/web/render.test.js has these cases.
     #[test]
     fn headings() {
         for (text, out) in [
-            ("# Relevo 0.5.0", "<p><strong>Relevo 0.5.0</strong></p>"),
-            ("## Plan", "<p><strong>Plan</strong></p>"),
-            ("   ### Plan ###  ", "<p><strong>Plan</strong></p>"),
-            ("#\tTabbed", "<p><strong>Tabbed</strong></p>"),
-            ("###### six", "<p><strong>six</strong></p>"),
-            ("# C# #", "<p><strong>C#</strong></p>"),
+            ("# Relevo 0.5.0", "<h3>Relevo 0.5.0</h3>"),
+            ("## Plan", "<h4>Plan</h4>"),
+            ("   ### Plan ###  ", "<h5>Plan</h5>"),
+            ("#\tTabbed", "<h3>Tabbed</h3>"),
+            ("###### six", "<h5>six</h5>"),
+            ("# C# #", "<h3>C#</h3>"),
             (
                 "# **a** `b` @ana",
-                "<p><strong><strong>a</strong> <code>b</code> <span class=\"mention\">@ana</span></strong></p>",
+                "<h3><strong>a</strong> <code>b</code> <span class=\"mention\">@ana</span></h3>",
             ),
             ("#", ""),
             ("# #", ""),
-            ("a\n# b\nc", "<p>a</p><p><strong>b</strong></p><p>c</p>"),
-            (
-                "# - a\n- b",
-                "<p><strong>- a</strong></p><ul><li>b</li></ul>",
-            ),
-            (
-                "<b>\n## <i>",
-                "<p>&lt;b&gt;</p><p><strong>&lt;i&gt;</strong></p>",
-            ),
+            ("a\n# b\nc", "<p>a</p><h3>b</h3><p>c</p>"),
+            ("# - a\n- b", "<h3>- a</h3><ul><li>b</li></ul>"),
+            ("<b>\n## <i>", "<p>&lt;b&gt;</p><h4>&lt;i&gt;</h4>"),
             // No heading: a word that starts with #, seven marks, four spaces in, inside an open
             // code span, inside a fenced block.
             ("#431 is open", "<p>#431 is open</p>"),
@@ -1139,6 +1401,85 @@ mod tests {
                 "<p>Run <code>make # all</code> now</p>",
             ),
             ("```\n# x\n```", "<pre><code># x</code></pre>"),
+        ] {
+            assert_eq!(html(text), out, "{text:?}");
+        }
+    }
+
+    /// GFM tables: a header, a line of `-` (`:` for the alignment) with as many cells, rows
+    /// until a blank line or one with no `|`. `tables()` in tests/web/render.test.js has these
+    /// cases.
+    #[test]
+    fn tables() {
+        assert_eq!(
+            html(
+                "| Tool | Does | PR |\n|---|:-:|--:|\n| `link` | gives a link | #63 |\n| @ana | <b> | |\nafter"
+            ),
+            "<div class=\"table\"><table><thead><tr><th>Tool</th><th class=\"c\">Does</th>\
+             <th class=\"r\">PR</th></tr></thead><tbody><tr><td><code>link</code></td>\
+             <td class=\"c\">gives a link</td><td class=\"r\">#63</td></tr><tr><td>\
+             <span class=\"mention\">@ana</span></td><td class=\"c\">&lt;b&gt;</td>\
+             <td class=\"r\"></td></tr></tbody></table></div><p>after</p>"
+        );
+        // Without the outer pipes; `\|` inside a cell, in code too; cells past the header
+        // dropped, missing ones empty; a header alone.
+        assert_eq!(
+            html("a | b\n--|--\n`x \\| y` | 2 | 3\nonly"),
+            "<div class=\"table\"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>\
+             <tr><td><code>x | y</code></td><td>2</td></tr></tbody></table></div><p>only</p>"
+        );
+        // A short row is not filled in: its own cells only.
+        assert_eq!(
+            html("| a | b |\n|---|---|\n| 1 |"),
+            "<div class=\"table\"><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody>\
+             <tr><td>1</td></tr></tbody></table></div>"
+        );
+        assert_eq!(
+            html("|a|\n|-|"),
+            "<div class=\"table\"><table><thead><tr><th>a</th></tr></thead></table></div>"
+        );
+        // Not a table: no line of `-` under it, cells that do not match, a line of `-` without
+        // `|` (a separator), inside an open code span.
+        for (text, out) in [
+            ("| a | b |\n| c | d |", "<p>| a | b |<br>| c | d |</p>"),
+            ("| a | b |\n|---|", "<p>| a | b |<br>|---|</p>"),
+            ("| a |\n|-x-|", "<p>| a |<br>|-x-|</p>"),
+            ("a | b\n---", "<p>a | b</p><hr>"),
+            (
+                "Run `a\n| b |\n|---|\nc`",
+                "<p>Run <code>a | b | |---| c</code></p>",
+            ),
+        ] {
+            assert_eq!(html(text), out, "{text:?}");
+        }
+    }
+
+    /// `>` lines: a quote, its text read as a note of its own, up to three deep.
+    #[test]
+    fn quotes_and_separators() {
+        assert_eq!(
+            html("> **said**\n>- one\n>\n> > deeper\nafter"),
+            "<blockquote><p><strong>said</strong></p><ul><li>one</li></ul>\
+             <blockquote><p>deeper</p></blockquote></blockquote><p>after</p>"
+        );
+        assert_eq!(html(">"), "");
+        assert_eq!(
+            html(">>>> four"),
+            "<blockquote><blockquote><blockquote><p>&gt; four</p></blockquote></blockquote></blockquote>"
+        );
+        assert_eq!(
+            html("> <script>"),
+            "<blockquote><p>&lt;script&gt;</p></blockquote>"
+        );
+        for text in ["---", "***", "___", " - - -", "*\t*\t*  "] {
+            assert_eq!(html(text), "<hr>", "{text:?}");
+        }
+        assert_eq!(html("a\n---\nb"), "<p>a</p><hr><p>b</p>");
+        for (text, out) in [
+            ("--", "<p>--</p>"),
+            ("-*-", "<p>-*-</p>"),
+            ("    ---", "<p>    ---</p>"),
+            ("Run `a\n---\nb`", "<p>Run <code>a --- b</code></p>"),
         ] {
             assert_eq!(html(text), out, "{text:?}");
         }
@@ -1194,12 +1535,48 @@ mod tests {
         let out = html(&note);
         assert!(out.starts_with("<p><code>"), "{}", &out[..40]);
         html(&"`` x\n- a\n".repeat(6 * 1024));
+        html(&"[".repeat(64 * 1024));
+        html(&"[a](".repeat(16 * 1024));
+        html(&"[a](https://x ".repeat(5 * 1024));
+        html(&"| a |\n".repeat(16 * 1024));
+        // A wide header and rows of a single `|`: the HTML stays the size of the note, not of
+        // its columns times its rows.
+        let wide = format!(
+            "{}\n{}\n{}",
+            "|".repeat(10_001),
+            "-|".repeat(10_000),
+            "|\n".repeat(16_000)
+        );
+        assert!(html(&wide).len() < 20 * wide.len());
         assert!(started.elapsed() < std::time::Duration::from_millis(500));
     }
 
     #[test]
     fn only_allowed_elements_whatever_the_text() {
-        let allowed = ["p", "br", "code", "pre", "ul", "li", "strong", "em", "span"];
+        let allowed = [
+            "p",
+            "br",
+            "code",
+            "pre",
+            "ul",
+            "li",
+            "strong",
+            "em",
+            "span",
+            "h3",
+            "h4",
+            "h5",
+            "hr",
+            "blockquote",
+            "a",
+            "div",
+            "table",
+            "thead",
+            "tbody",
+            "tr",
+            "th",
+            "td",
+        ];
         for text in [
             "<iframe src=x>",
             "```\n</code></pre><script>",
@@ -1216,6 +1593,10 @@ mod tests {
             "`",
             "@",
             "- ",
+            "[<b>](https://x.y/<b>)",
+            "| <i> | `</td>` |\n|---|---|\n| <script> | [x](javascript:1) |",
+            "> <iframe>\n> > <img src=x>",
+            "# <svg>\n---\n## <style>",
         ] {
             let out = html(text);
             for tag in out.split('<').skip(1) {
@@ -1226,6 +1607,133 @@ mod tests {
                     .unwrap();
                 assert!(allowed.contains(&name), "{text:?}: {out}");
             }
+        }
+    }
+
+    /// Random notes, made of the pieces the renderers look for, come out the same here and in
+    /// relevo web, whose renderer node runs (tests/web/parity.js). Skipped, and said so, where
+    /// node is not installed. `RELEVO_PARITY_NOTES` asks for more notes than 20,000, and
+    /// `RELEVO_PARITY_SEED` for the notes of a run that failed.
+    #[test]
+    fn renders_every_note_as_relevo_web_does() {
+        const PIECES: &[&str] = &[
+            "\n",
+            "\n",
+            "\n",
+            "\n\n",
+            "\r\n",
+            "\r",
+            "# ",
+            "## ",
+            "### ",
+            "#### ",
+            "#",
+            " #",
+            "| ",
+            " | ",
+            "|",
+            "|",
+            "|---|",
+            "---",
+            "|:-:|",
+            ":--",
+            "--:",
+            "-",
+            "- ",
+            "* ",
+            "*",
+            "**",
+            "_",
+            "___",
+            "* * *",
+            "`",
+            "``",
+            "```",
+            "~~~",
+            "\n```\n",
+            "> ",
+            ">",
+            ">>",
+            "> > ",
+            "[",
+            "]",
+            "(",
+            ")",
+            "](",
+            "[a](",
+            "[a](https://x.y/a?b=1&c=<d>\")",
+            "[**b** @ana](mailto:a@b.c)",
+            "https://",
+            "http://x",
+            "mailto:",
+            "HTTPS://X",
+            "javascript:alert(1)",
+            "@ana",
+            "@ana/x",
+            " ",
+            "  ",
+            "    ",
+            "\t",
+            "a",
+            "word",
+            "<b>",
+            "&",
+            "\"",
+            "'",
+            "\\",
+            "\\|",
+            "•",
+            "é",
+            "😀",
+            "\u{2028}",
+            "\u{a0}",
+            "\u{feff}",
+        ];
+        let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/web/parity.js");
+        let count: usize = std::env::var("RELEVO_PARITY_NOTES")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(20_000);
+        let first = std::env::var("RELEVO_PARITY_SEED")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos() as u64 | 1);
+        let mut seed = first;
+        let mut rand = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed as usize
+        };
+        let notes: Vec<String> = (0..count)
+            .map(|_| {
+                (0..rand() % 40)
+                    .map(|_| PIECES[rand() % PIECES.len()])
+                    .collect()
+            })
+            .collect();
+        let file = std::env::temp_dir().join(crate::db::random_id("relevo-parity-"));
+        std::fs::write(&file, serde_json::to_string(&notes).unwrap()).unwrap();
+        let out = std::process::Command::new("node")
+            .arg(script)
+            .arg(&file)
+            .output();
+        std::fs::remove_file(&file).unwrap();
+        let out = match out {
+            Err(e) => {
+                return eprintln!("node is not installed ({e}): the renderers were not compared");
+            }
+            Ok(out) => out,
+        };
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let web: Vec<String> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(web.len(), notes.len());
+        for (note, web) in notes.iter().zip(web) {
+            assert_eq!(html(note), web, "{note:?} (RELEVO_PARITY_SEED={first})");
         }
     }
 }

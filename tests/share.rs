@@ -658,10 +658,38 @@ async fn headings_are_quiet_titles() {
         .await;
     let page = t.open(sent["link"].as_str().unwrap()).await;
     assert!(page.body.contains(
-        "<div class=\"text md\"><p><strong>Relevo 0.5.0</strong></p><p><span class=\"mention\">\
-         @bob</span> #431 is open</p><p><strong>Plan</strong></p><ul><li>a</li></ul></div>"
+        "<div class=\"text md\"><h3>Relevo 0.5.0</h3><p><span class=\"mention\">\
+         @bob</span> #431 is open</p><h4>Plan</h4><ul><li>a</li></ul></div>"
     ));
     assert!(page.body.contains("<title>Relevo 0.5.0 · Relevo</title>"));
+}
+
+/// Tables, quotes, separators and links, as relevo web shows them; a link only to an http(s) or
+/// mailto address, which the page's `no-referrer` keeps from learning the link it came from.
+#[tokio::test]
+async fn tables_quotes_separators_and_links() {
+    let t = team(true);
+    let sent = t
+        .send(
+            "ana",
+            json!({ "text": "## 2. Status\n\n| Tool | PR |\n|---|--:|\n| `link` @bob | [#63](https://x.y/63) |\n\n> quoted\n\n---\n[no](javascript:alert(1))" }),
+        )
+        .await;
+    let page = t.open(sent["link"].as_str().unwrap()).await;
+    assert!(
+        page.body.contains(
+            "<div class=\"text md\"><h4>2. Status</h4><div class=\"table\"><table><thead><tr>\
+             <th>Tool</th><th class=\"r\">PR</th></tr></thead><tbody><tr><td><code>link</code> \
+             <span class=\"mention\">@bob</span></td><td class=\"r\"><a href=\"https://x.y/63\" \
+             rel=\"noopener noreferrer nofollow\" target=\"_blank\">#63</a></td></tr></tbody>\
+             </table></div><blockquote><p>quoted</p></blockquote><hr>\
+             <p>[no](javascript:alert(1))</p></div>"
+        ),
+        "{}",
+        page.body
+    );
+    assert_eq!(page.headers["referrer-policy"], "no-referrer");
+    assert!(page.body.contains("<title>2. Status · Relevo</title>"));
 }
 
 #[tokio::test]

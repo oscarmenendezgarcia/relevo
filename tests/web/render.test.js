@@ -66,7 +66,8 @@ function show(n) {
   const inner = n._text !== null ? n._text.replace(/&/g, '&amp;').replace(/</g, '&lt;') : n.children.map(show).join('');
   if (n.tag === '#fragment') return inner;
   const cls = n.className ? '.' + n.className : '';
-  return '<' + n.tag + cls + '>' + inner + '</' + n.tag + '>';
+  const link = n.tag === 'a' ? ' href=' + n.href.replace(/&/g, '&amp;').replace(/</g, '&lt;') + ' rel=' + n.rel + ' target=' + n.target : '';
+  return '<' + n.tag + cls + link + '>' + inner + '</' + n.tag + '>';
 }
 
 function render(text) {
@@ -74,7 +75,10 @@ function render(text) {
   return { html: show(toDom(parseNote(text), doc)), tags: doc.created };
 }
 
-const ALLOWED = new Set(['p', 'br', 'code', 'pre', 'ul', 'li', 'strong', 'em', 'span']);
+const ALLOWED = new Set([
+  'p', 'br', 'code', 'pre', 'ul', 'li', 'strong', 'em', 'span', 'h3', 'h4', 'h5', 'hr', 'blockquote', 'a', 'div',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td',
+]);
 let count = 0;
 function check(name, f) {
   f();
@@ -128,25 +132,103 @@ check('mentions are highlighted, as the server reads them', () => {
   }
 });
 
-check('links are text, never links', () => {
-  const r = render('see https://evil.example/?a=<x> and [x](javascript:alert(1))');
-  assert.equal(r.html, '<p>see https://evil.example/?a=&lt;x> and [x](javascript:alert(1))</p>');
+// The cases of links() in src/share.rs.
+check('links: http(s) and mailto only, opened apart and told nothing; any other stays text', () => {
+  const a = (href, text) => '<a href=' + href + ' rel=noopener noreferrer nofollow target=_blank>' + text + '</a>';
+  for (const [text, out] of [
+    ['see [the PR](https://github.com/o/r/pull/69).', '<p>see ' + a('https://github.com/o/r/pull/69', 'the PR') + '.</p>'],
+    ['[**Docs** `x` @ana](HTTP://x.y/a?b=1&c=2)', '<p>' + a('HTTP://x.y/a?b=1&amp;c=2', '<strong>Docs</strong> <code>x</code> <span.mention>@ana</span>') + '</p>'],
+    ['[mail](mailto:ana@x.y)', '<p>' + a('mailto:ana@x.y', 'mail') + '</p>'],
+    // The address is a property of the element, never markup.
+    ['[x](https://x.y/"onmouseover=\'alert`1`\'<b>)', '<p>' + a('https://x.y/"onmouseover=\'alert`1`\'&lt;b>', 'x') + '</p>'],
+    // No link inside a link: of `[a [b](…)`, `[b](…)` is the link.
+    ['[a [b](https://b.c) c](https://d.e)', '<p>[a ' + a('https://b.c', 'b') + ' c](https://d.e)</p>'],
+  ]) {
+    assert.equal(render(text).html, out, JSON.stringify(text));
+  }
+  for (const text of [
+    '[x](javascript:alert(1))', '[x](JavaScript:alert(1))', '[x]( https://x.y)', '[x](\u0001javascript:alert(1))',
+    '[x](data:text/html,<script>alert(1)</script>)', '[x](vbscript:msgbox(1))', '[x](//evil.example)', '[x](/relative)',
+    '[x](https://x.y z)', '[Rust](https://w.org/Rust_(language))', '[x](https://)', '[](https://x.y)', '[x] (https://x.y)', 'see https://evil.example/?a=<x>',
+  ]) {
+    const r = render(text);
+    assert.ok(!r.tags.includes('a'), text + ': ' + r.html);
+    assert.ok(r.tags.every((t) => ALLOWED.has(t)), text);
+  }
+  // In a row's preview a link is its text: the row is a button, with nothing to press inside.
+  assert.equal(show(toDom(preview('see [the PR](https://x.y) now'), fakeDocument())), '<p>see the PR now</p>');
+});
+
+// The cases of tables() in src/share.rs.
+check('tables: a header, a line of -, rows; anything else stays text', () => {
+  const r = render('| Tool | Does | PR |\n|---|:-:|--:|\n| `link` | gives a link | #63 |\n| @ana | <b> | |\nafter');
+  assert.equal(
+    r.html,
+    '<div.table><table><thead><tr><th>Tool</th><th.c>Does</th><th.r>PR</th></tr></thead><tbody>' +
+      '<tr><td><code>link</code></td><td.c>gives a link</td><td.r>#63</td></tr>' +
+      '<tr><td><span.mention>@ana</span></td><td.c>&lt;b></td><td.r></td></tr></tbody></table></div><p>after</p>'
+  );
   assert.ok(r.tags.every((t) => ALLOWED.has(t)));
+  assert.equal(
+    render('a | b\n--|--\n`x \\| y` | 2 | 3\nonly').html,
+    '<div.table><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><code>x | y</code></td><td>2</td></tr></tbody></table></div><p>only</p>'
+  );
+  // A short row is not filled in: its own cells only.
+  assert.equal(
+    render('| a | b |\n|---|---|\n| 1 |').html,
+    '<div.table><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td></tr></tbody></table></div>'
+  );
+  // A wide header and rows of a single `|`: as many nodes as the note has cells, not its columns
+  // times its rows.
+  const wide = '|'.repeat(10001) + '\n' + '-|'.repeat(10000) + '\n' + '|\n'.repeat(16000);
+  assert.ok(render(wide).tags.length < 2 * wide.length);
+  assert.equal(render('|a|\n|-|').html, '<div.table><table><thead><tr><th>a</th></tr></thead></table></div>');
+  for (const [text, out] of [
+    ['| a | b |\n| c | d |', '<p>| a | b |<br></br>| c | d |</p>'],
+    ['| a | b |\n|---|', '<p>| a | b |<br></br>|---|</p>'],
+    ['| a |\n|-x-|', '<p>| a |<br></br>|-x-|</p>'],
+    ['a | b\n---', '<p>a | b</p><hr></hr>'],
+    ['Run `a\n| b |\n|---|\nc`', '<p>Run <code>a | b | |---| c</code></p>'],
+  ]) {
+    assert.equal(render(text).html, out, JSON.stringify(text));
+  }
+  // In a row's preview, its cells, a dot between them.
+  assert.equal(show(toDom(preview('Tools:\n| a | b |\n|---|---|\n| 1 | 2 |'), fakeDocument())), '<p>Tools: a · b · 1 · 2</p>');
+});
+
+// The cases of quotes_and_separators() in src/share.rs.
+check('quotes, as notes of their own up to three deep; separators', () => {
+  assert.equal(
+    render('> **said**\n>- one\n>\n> > deeper\nafter').html,
+    '<blockquote><p><strong>said</strong></p><ul><li>one</li></ul><blockquote><p>deeper</p></blockquote></blockquote><p>after</p>'
+  );
+  assert.equal(render('>').html, '');
+  assert.equal(render('>>>> four').html, '<blockquote><blockquote><blockquote><p>> four</p></blockquote></blockquote></blockquote>');
+  assert.equal(render('> <script>').html, '<blockquote><p>&lt;script></p></blockquote>');
+  for (const text of ['---', '***', '___', ' - - -', '*\t*\t*  ']) assert.equal(render(text).html, '<hr></hr>', JSON.stringify(text));
+  assert.equal(render('a\n---\nb').html, '<p>a</p><hr></hr><p>b</p>');
+  for (const [text, out] of [['--', '<p>--</p>'], ['-*-', '<p>-*-</p>'], ['    ---', '<p>    ---</p>'], ['Run `a\n---\nb`', '<p>Run <code>a --- b</code></p>']]) {
+    assert.equal(render(text).html, out, JSON.stringify(text));
+  }
+  // In a row's preview, a quote is its text and a separator nothing.
+  assert.equal(show(toDom(preview('a\n\n---\n> b'), fakeDocument())), '<p>a b</p>');
 });
 
 check('only allowed elements, whatever the text', () => {
   const nasty = [
     '<iframe src=x>', '```\n</code></pre><script>', '**<b>**', '*<i>*', '`</code>`',
     '@<script>', '\u0000‮ text', '<!-- x -->', '<svg onload=alert(1)>',
+    '[<b>](https://x.y/<b>)', '| <i> | `</td>` |\n|---|---|\n| <script> | [x](javascript:1) |',
+    '> <iframe>\n> > <img src=x>', '# <svg>\n---\n## <style>',
   ];
   for (const text of nasty) {
     const r = render(text);
     assert.ok(r.tags.every((t) => ALLOWED.has(t)), text + ': ' + r.tags);
-    assert.ok(!/<(script|iframe|svg|img|a)\b/.test(r.html), text + ': ' + r.html);
+    assert.ok(!/<(script|iframe|svg|img|style|i|b)\b/.test(r.html), text + ': ' + r.html);
   }
   // A node of a kind it does not know is dropped, not built.
   const doc = fakeDocument();
-  const frag = toDom([{ t: 'script', text: 'x' }, { t: 'p', children: [{ t: 'a', text: 'y' }] }], doc);
+  const frag = toDom([{ t: 'script', text: 'x' }, { t: 'p', children: [{ t: 'img', text: 'y' }] }], doc);
   assert.equal(show(frag), '<p></p>');
 });
 
@@ -193,21 +275,21 @@ check('lists: lines starting with - * or • are items, inline marks kept', () =
   assert.equal(show(toDom(preview('Notes\n- a\n- b'), fakeDocument())), '<p>Notes • a • b</p>');
 });
 
-check('headings: a paragraph in bold, without the marks; the cases of headings() in src/share.rs', () => {
+check('headings: # an h3, ## an h4, the rest an h5, without the marks; the cases of headings() in src/share.rs', () => {
   const html = (text) => show(toDom(parseNote(text), fakeDocument()));
   for (const [text, out] of [
-    ['# Relevo 0.5.0', '<p><strong>Relevo 0.5.0</strong></p>'],
-    ['## Plan', '<p><strong>Plan</strong></p>'],
-    ['   ### Plan ###  ', '<p><strong>Plan</strong></p>'],
-    ['#\tTabbed', '<p><strong>Tabbed</strong></p>'],
-    ['###### six', '<p><strong>six</strong></p>'],
-    ['# C# #', '<p><strong>C#</strong></p>'],
-    ['# **a** `b` @ana', '<p><strong><strong>a</strong> <code>b</code> <span.mention>@ana</span></strong></p>'],
+    ['# Relevo 0.5.0', '<h3>Relevo 0.5.0</h3>'],
+    ['## Plan', '<h4>Plan</h4>'],
+    ['   ### Plan ###  ', '<h5>Plan</h5>'],
+    ['#\tTabbed', '<h3>Tabbed</h3>'],
+    ['###### six', '<h5>six</h5>'],
+    ['# C# #', '<h3>C#</h3>'],
+    ['# **a** `b` @ana', '<h3><strong>a</strong> <code>b</code> <span.mention>@ana</span></h3>'],
     ['#', ''],
     ['# #', ''],
-    ['a\n# b\nc', '<p>a</p><p><strong>b</strong></p><p>c</p>'],
-    ['# - a\n- b', '<p><strong>- a</strong></p><ul><li>b</li></ul>'],
-    ['<b>\n## <i>', '<p>&lt;b></p><p><strong>&lt;i></strong></p>'],
+    ['a\n# b\nc', '<p>a</p><h3>b</h3><p>c</p>'],
+    ['# - a\n- b', '<h3>- a</h3><ul><li>b</li></ul>'],
+    ['<b>\n## <i>', '<p>&lt;b></p><h4>&lt;i></h4>'],
     ['#431 is open', '<p>#431 is open</p>'],
     ['####### x', '<p>####### x</p>'],
     ['    # code', '<p>    # code</p>'],
