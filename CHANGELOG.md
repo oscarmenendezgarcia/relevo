@@ -6,6 +6,9 @@
 - In `relevo web` and on a thread's link page, `#`, `##` and `###` are headings in three quiet sizes, GFM tables have hairlines, a bold header and a sideways scroll of their own on a phone, `>` lines are quotes, and `---` is a separator. A table that is not quite one stays text.
 - `[text](address)` is a link when the address starts with `http://`, `https://` or `mailto:`, and opens in a new tab, told nothing of the page it came from. Any other address, a bare one included, stays text. Nothing else of HTML is read, and the page of a link still runs no script.
 
+**Also**
+- `relevo web`: one way to copy a thread's link, the icon on its row. An open thread no longer ends on *Copy link* as well.
+
 ## 0.9.1 (10-dec-2026)
 
 **`relevo web` reloads at once.**

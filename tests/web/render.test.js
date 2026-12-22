@@ -518,26 +518,23 @@ check('a note by a bot says bot after the name, as text a screen reader reads', 
 check("a thread's link button: named, copies, and never opens or closes its row", () => {
   const doc = fakeDocument();
   let copies = 0;
-  const icon = linkButton(doc, false, false, () => copies++);
+  const icon = linkButton(doc, false, () => copies++);
   assert.equal(icon.tag, 'button');
   assert.equal(icon.type, 'button');
   assert.equal(icon.attrs['aria-label'], 'Copy link to this thread');
-  // In the row, an icon (drawn by the stylesheet), no words; copied, it says so.
+  // An icon (drawn by the stylesheet), no words; copied, it says so.
   assert.equal(show(icon), '<button.share></button>');
-  markCopied(icon, false, true);
+  markCopied(icon, true);
   assert.equal(show(icon), '<button.share copied>Copied</button>');
-  markCopied(icon, false, false);
+  markCopied(icon, false);
   assert.equal(show(icon), '<button.share></button>');
-  // At the end of an open thread, words.
-  const end = linkButton(doc, true, false, () => copies++);
-  assert.equal(show(end), '<button.share end>Copy link</button>');
-  assert.equal(show(linkButton(doc, true, true, () => {})), '<button.share end copied>Copied</button>');
+  assert.equal(show(linkButton(doc, true, () => {})), '<button.share copied>Copied</button>');
   // A click (Enter and Space on a button are clicks) copies and goes no further: the row's own
   // click never hears it.
   let stopped = 0;
-  for (const b of [icon, end]) b.onclick({ stopPropagation: () => stopped++ });
-  assert.equal(copies, 2);
-  assert.equal(stopped, 2);
+  icon.onclick({ stopPropagation: () => stopped++ });
+  assert.equal(copies, 1);
+  assert.equal(stopped, 1);
   // And its keys are not the row's: Enter and Space on it do not toggle the row.
   const row = { tag: 'article' };
   for (const key of ['Enter', ' ']) assert.equal(togglesRow({ key, target: icon }, row), false, key);
