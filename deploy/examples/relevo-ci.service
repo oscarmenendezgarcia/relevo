@@ -1,0 +1,17 @@
+# @ci, once (started by relevo-ci.timer): tells Relevo when main is red or a release waits for
+# signing. An example, not installed by deploy/install.sh: deploy/examples/README.md.
+# Run it now with `systemctl --user start relevo-ci`; its lines go to `journalctl --user -u relevo-ci`.
+[Unit]
+Description=@ci: Relevo notes when main is red or a release waits for signing
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/relevo-ci.sh
+# gh and relevo; gh reads its sign-in from ~/.config/gh, relevo the bot's from ~/.config/relevo-ci.
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=2min
+UMask=0077

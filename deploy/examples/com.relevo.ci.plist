@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  @ci on a Mac, every 15 minutes while you are logged in: tells Relevo when main is red or a
+  release waits for signing. An example: deploy/examples/README.md. launchd does not expand ~:
+  replace YOU with your user name, copy it to ~/Library/LaunchAgents/ and load it with
+  `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.relevo.ci.plist`.
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.relevo.ci</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/YOU/.local/bin/relevo-ci.sh</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <!-- gh from Homebrew, relevo from ~/.local/bin. -->
+        <key>PATH</key>
+        <string>/Users/YOU/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    </dict>
+    <key>StartInterval</key>
+    <integer>900</integer>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>StandardErrorPath</key>
+    <string>/Users/YOU/Library/Logs/relevo-ci.log</string>
+</dict>
+</plist>

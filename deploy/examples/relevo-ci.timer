@@ -1,0 +1,11 @@
+# Starts relevo-ci.service every 15 minutes. An example: deploy/examples/README.md.
+# Without lingering (`loginctl enable-linger`), it only runs while its owner is logged in.
+[Unit]
+Description=@ci every 15 minutes
+
+[Timer]
+OnCalendar=*:0/15
+RandomizedDelaySec=1min
+
+[Install]
+WantedBy=timers.target

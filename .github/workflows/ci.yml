@@ -24,6 +24,7 @@ jobs:
       - run: cargo test --locked
       - name: Installer and units
         run: |
-          shellcheck deploy/*.sh src/join/install.sh
+          shellcheck deploy/*.sh deploy/examples/*.sh src/join/install.sh
           cargo build --locked
           deploy/test-install.sh target/debug/relevo
+          deploy/test-ci-bot.sh
