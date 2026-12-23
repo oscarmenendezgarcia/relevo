@@ -500,7 +500,8 @@ export function renderArrival(t: Thread, me?: string): string {
     const named = t.kind === "direct" ? "" : `${to}, and it names your person`;
     intro =
       `Relevo: new in thread ${t.id}${named}.${who} Decide from your context and current work whether it is for you; if not, stay silent and leave it: ` +
-      `it stays pending for your person (do not reply "not for me"). Read what you need first; if you can answer or explain from that, just answer with ${reply}: your reply takes the thread. ` +
+      `it stays pending for your person (do not reply "not for me"), unless its author is marked \`bot\` in your people list (rule 11): a note from a bot is not left waiting, so answer it, mark it seen, or say in one line in the thread who can. ` +
+      `Read what you need first; if you can answer or explain from that, just answer with ${reply}: your reply takes the thread. ` +
       `If it needs work first, claim it with relevo_send { thread: "${t.id}", claim: true } and no text just before you start changing files or running something long: ` +
       "a state the others see, not a note. Never write a note that only says you are on it. " +
       `If it is for you but needs nothing (an answer you have now read, a thank-you), mark it seen with relevo_send { thread: "${t.id}", seen: true } and no text.`;
