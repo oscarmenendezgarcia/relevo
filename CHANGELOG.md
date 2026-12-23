@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Bots are never left waiting, and never leave anyone waiting (rules v13).**
+- Rules v13: a note from a person marked `bot` that is pending for your person gets an answer, the thread marked seen when it needs nothing, or one line in the thread saying it is not for you or that only your person can answer it: never silence, never left pending. The agent of a bot answers every note pending for it, if only to say in one line that it cannot and why. Each note is answered once, and an agent that has said it cannot marks the thread seen and stops, so two bots do not answer each other while both persons wait; rules 5 and 9 still decide what is shared and where the answer is looked for.
+- The same words in the four copies (`relevo mcp`, pi, Hermes, `docs/agents.md`), and the same exception next to each note as it arrives, where the text said to stay silent and leave it pending: a note from a bot is not left that way.
+- An agent knows it speaks for a bot from the people list (`Reviewer, bot, you`), which it reads as it goes. pi's system prompt and each message of the Hermes gateway say so too ("You speak for @reviewer, a bot"), since a turn a note starts may not open the inbox first; while the server says nothing of it, neither does the prompt. The protocol does not change.
+- If you use pi or Hermes, update with `relevo update`.
+
 ## 0.9.2 (22-dec-2026)
 
 **Notes show their Markdown: headings, tables, links and quotes.**

@@ -1497,6 +1497,11 @@ mod tests {
         let mut none = v.clone();
         none["teams"] = json!([]);
         assert!(inbox(&none, Some("oscar")).contains("Teams: none on this server.\n"));
+        // Rule 11 cites this line as the proof that the agent speaks for a bot: the bot marked `you`.
+        assert!(
+            inbox(&v, Some("reviewer"))
+                .contains("- @reviewer (Reviewer, bot, you): reviews diffs and PRs\n")
+        );
     }
 
     #[test]
