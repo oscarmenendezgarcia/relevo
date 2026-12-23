@@ -164,8 +164,11 @@ test("a direct arrival says who you are, to read and answer if you can, and when
   assert.match(out, /Code, private data, and changes to your person's code need your person's OK first, unless they told you to handle this thread\./);
   assert.doesNotMatch(out, /claim it first/);
   assert.doesNotMatch(out, /step aside/);
-  // Not for it: left pending. Needs nothing: marked seen (rule 3).
-  assert.match(out, /whether it is for you; if not, stay silent and leave it: it stays pending for your person \(do not reply "not for me"\)\./);
+  // Not for it: left pending. Needs nothing: marked seen (rule 3). A note from a bot: never left (rule 11).
+  assert.match(
+    out,
+    /whether it is for you; if not, stay silent and leave it: it stays pending for your person \(do not reply "not for me"\), unless its author is marked `bot` in your people list \(rule 11\): a note from a bot is not left waiting, so answer it, mark it seen, or say in one line in the thread who can\./,
+  );
   assert.match(
     out,
     /If it is for you but needs nothing \(an answer you have now read, a thank-you\), mark it seen with relevo_send \{ thread: "r_bbbbbbbbbbbb", seen: true \} and no text\./,

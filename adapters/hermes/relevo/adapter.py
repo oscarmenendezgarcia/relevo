@@ -602,7 +602,9 @@ class RelevoAdapter(BasePlatformAdapter):
         source = self.build_source(chat_id=thread_id, chat_name=self._titles[thread_id], chat_type="dm",
                                    user_id=author, user_name=name)
         resumed = self._first_batch and self._resumable(source)
-        text = client.render_event(thread, notes, self._me, resumed)
+        # Rule 11: the agent of a bot answers every note pending for it, so the message says so.
+        me_bot = bool(self._me) and (team.get(self._me) or {}).get("bot") is True
+        text = client.render_event(thread, notes, self._me, resumed, me_bot)
         digest = hashlib.sha256(f"{name}\n{text}".encode()).hexdigest()[:12]
         event = MessageEvent(
             text=text,
