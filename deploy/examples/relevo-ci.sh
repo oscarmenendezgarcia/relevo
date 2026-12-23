@@ -14,12 +14,15 @@
 #   RELEVO_CI_TO      who the notes are for (default @oscar)
 #   RELEVO_CONFIG     the bot's relevo config (default ~/.config/relevo-ci/config.json)
 #   RELEVO_CI_STATE   where it remembers what it said (default $XDG_STATE_HOME/relevo-ci)
+#   RELEVO_CONTEXT    the context its notes show (default the repo's name, not where it runs)
 set -eu
 
 repo=${RELEVO_CI_REPO:-oscarmenendezgarcia/relevo}
 to=${RELEVO_CI_TO:-@oscar}
 RELEVO_CONFIG=${RELEVO_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/relevo-ci/config.json}
 export RELEVO_CONFIG
+RELEVO_CONTEXT=${RELEVO_CONTEXT-$(printf '%s' "${repo##*/}" | tr '[:upper:]' '[:lower:]')}
+export RELEVO_CONTEXT
 state=${RELEVO_CI_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/relevo-ci}
 footer="I am a script and do not read answers."
 tab=$(printf '\t')
@@ -39,10 +42,10 @@ log() {
     printf 'relevo-ci: %s\n' "$*" >&2
 }
 
-# gh, or stop: offline or signed out, nothing is sent and nothing is forgotten.
+# gh, or stop (offline, signed out, no such workflow): nothing is sent and nothing is forgotten.
 gh_() {
     gh "$@" || {
-        log "gh failed (offline or not signed in?); nothing sent"
+        log "gh failed; nothing sent"
         exit 1
     }
 }
@@ -68,6 +71,11 @@ send() {
     else
         printf '%s\n' "$1" | relevo send --via relevo-ci -
     fi
+}
+
+# Text from GitHub (a commit title, a tag) as inline code, so that an @ in it names nobody.
+code() {
+    printf "\`%s\`" "$(printf '%s' "$1" | tr -d "\`")"
 }
 
 # remember NAME VALUE, atomically; forget NAME.
@@ -101,7 +109,7 @@ EOF
     case "$conclusion" in
         failure | timed_out | startup_failure)
             if [ ! -e "$state/main-red" ]; then
-                id=$(send "$to main is red: CI failed on $sha ($title). $url
+                id=$(send "$to main is red: CI failed on $sha, $(code "$title"). $url
 $footer")
                 remember main-red "$id"
             fi
@@ -124,7 +132,7 @@ fi
 
 # 2. Releases waiting for the release-signing environment's approval: one note per run attempt.
 waiting=$(gh_ api "repos/$repo/actions/workflows/release.yml/runs?status=waiting" \
-    --jq '.workflow_runs[] | [.id, .run_attempt, .head_branch, .html_url] | @tsv')
+    --jq '.workflow_runs[] | [.id, .run_attempt, (.head_branch // "?"), .html_url] | @tsv')
 keep=
 while IFS=$tab read -r run attempt tag url; do
     [ -n "$run" ] || continue
@@ -132,7 +140,7 @@ while IFS=$tab read -r run attempt tag url; do
     keep="$keep $key"
     [ -z "$dry" ] || log "release $tag waits for signing"
     if [ ! -e "$state/$key" ]; then
-        id=$(send "$to release $tag waits for your approval to sign it: Review deployments on $url
+        id=$(send "$to release $(code "$tag") waits for your signing approval: $url (Review deployments)
 $footer")
         remember "$key" "$id"
     fi

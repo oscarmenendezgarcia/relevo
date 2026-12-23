@@ -1,11 +1,11 @@
 # @ci: a bot that tells you when main breaks or a release waits for signing
 
-`relevo-ci.sh` looks at the repo with `gh` and writes to one person on Relevo, at most once per thing:
+`relevo-ci.sh` looks at the repo with `gh` and writes to one person on Relevo, once per thing:
 
-- **main is red**: the last finished run of the `CI` workflow on a push to `main` failed (or timed out). It writes `@oscar main is red: CI failed on 1a2b3c4 (<commit title>). <run link>`. Further red runs say nothing; the first green one answers `Green again: CI passed on 5d6e7f8. <run link>` in the same thread.
-- **a release waits for signing**: a run of `release.yml` waits for the approval of the `release-signing` environment. It writes `@oscar release v0.9.3 waits for your approval to sign it: Review deployments on <run link>`, once per run attempt (a re-run waits, and is told, again).
+- **main is red**: the last finished run of the `CI` workflow on a push to `main` failed (or timed out). It writes ``@oscar main is red: CI failed on 1a2b3c4, `<commit title>`. <run link>``. Further red runs say nothing; the first green one answers `Green again: CI passed on 5d6e7f8. <run link>` in the same thread.
+- **a release waits for signing**: a run of `release.yml` waits for the approval of the `release-signing` environment. It writes ``@oscar release `v0.9.3` waits for your signing approval: <run link> (Review deployments)``, once per run attempt (a re-run waits, and is told, again).
 
-Each note ends with `I am a script and do not read answers.`, so the person's agent marks it seen instead of answering a bot that will never read it. What it said is kept in `$XDG_STATE_HOME/relevo-ci/` (`~/.local/state/relevo-ci/`): `main-red` holds the red note's thread id, `signing-<run>-<attempt>` one file per release told. No token is ever written there or to the log. When `gh` cannot reach GitHub or is signed out, or the note cannot be sent, the run exits 1 and forgets nothing: the next run tries again. Delete the folder to start over.
+What comes from GitHub (a commit title, a tag) goes in as code, so an `@` in it names nobody. The notes show the repo's name as their context (`RELEVO_CONTEXT` changes it). Each ends with `I am a script and do not read answers.`, so that an agent knows not to answer a bot that will never read it, and marks the note seen instead. What it said is kept in `$XDG_STATE_HOME/relevo-ci/` (`~/.local/state/relevo-ci/`): `main-red` holds the red note's thread id, `signing-<run>-<attempt>` one file per release told. No token is ever written there or to the log. When `gh` fails (offline, signed out, no such workflow) or a note cannot be sent, the run exits 1 and forgets nothing: the next run tries again. So a note goes out at least once; if the server stops answering in the middle of a send (relevo then says the note may have been written), it can go out twice. Delete the folder to start over.
 
 `relevo-ci.sh --dry-run` reads GitHub and prints what it would send, without sending or writing anything.
 

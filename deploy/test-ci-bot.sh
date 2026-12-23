@@ -22,11 +22,13 @@ cat >"$fake/bin/gh" <<EOF
 [ ! -e "$fake/gh-fails" ] || { echo "error connecting to api.github.com" >&2; exit 1; }
 case "\$1 \$2" in
     "run list") cat "$fake/main" ;;
-    "api repos/"*) cat "$fake/waiting" ;;
+    "api repos/"*)
+        [ ! -e "$fake/gh-api-fails" ] || { echo "HTTP 404: Not Found" >&2; exit 1; }
+        cat "$fake/waiting" ;;
     *) echo "unexpected gh \$*" >&2; exit 3 ;;
 esac
 EOF
-# relevo: logs each note as "<args> | <text>" and prints a new thread's id (r_1, r_2...), or the
+# relevo: logs each note as "<context> | <args> | <text>" and prints a new thread's id (r_1, r_2...), or the
 # thread it answers in.
 cat >"$fake/bin/relevo" <<EOF
 #!/bin/sh
@@ -38,7 +40,7 @@ case "\$*" in
         thread=\$(printf '%s\n' "\$*" | sed 's/.*--reply \([^ ]*\).*/\1/') ;;
     *) thread=r_\$((\$(wc -l <"$fake/sent" 2>/dev/null || echo 0) + 1)) ;;
 esac
-printf '%s | %s\n' "\$*" "\$(printf '%s' "\$text" | tr '\n' ' ')" >>"$fake/sent"
+printf '%s | %s | %s\n' "\$RELEVO_CONTEXT" "\$*" "\$(printf '%s' "\$text" | tr '\n' ' ')" >>"$fake/sent"
 echo "\$thread"
 EOF
 chmod +x "$fake/bin/gh" "$fake/bin/relevo"
@@ -78,8 +80,10 @@ expect_last() {
 green() {
     printf 'success\t%s\thttps://github.com/o/r/actions/runs/%s\tFix it\n' "$1" "$2" >"$fake/main"
 }
+# As gh's @tsv writes it: a tab in the title comes as \t; an @ in it must name nobody.
 red() {
-    printf 'failure\t%s\thttps://github.com/o/r/actions/runs/%s\tBreak\tit, with a tab\n' "$1" "$2" >"$fake/main"
+    # shellcheck disable=SC2016 # the backticks are the title's own
+    printf 'failure\t%s\thttps://github.com/o/r/actions/runs/%s\tweb: `@mentions`\\tfix\n' "$1" "$2" >"$fake/main"
 }
 
 # Nothing to say: green, no release waiting.
@@ -92,9 +96,13 @@ expect_sends 0 "a green main"
 red bbbbbbb 2
 run
 expect_sends 1 "main turned red"
-expect_last "--via relevo-ci - | @oscar main is red: CI failed on bbbbbbb"
+expect_last "--via relevo-ci - | @oscar main is red: CI failed on bbbbbbb, \`web: @mentions\\tfix\`."
 expect_last "https://github.com/o/r/actions/runs/2"
 expect_last "I am a script and do not read answers."
+case "$(last)" in
+    "relevo | "*) ;;
+    *) fail "the note should be sent in the context relevo: $(last)" ;;
+esac
 [ "$(cat "$state/main-red")" = r_1 ] || fail "main-red should hold r_1"
 
 # Still red, a new run: nothing more.
@@ -111,6 +119,22 @@ grep -q "gh failed" "$fake/err" || fail "expected a line about gh: $(cat "$fake/
 expect_sends 1 "gh failing"
 [ -e "$state/main-red" ] || fail "gh failing forgot main-red"
 rm "$fake/gh-fails"
+
+# gh answers for main, then fails for the releases: exits 1, nothing new remembered.
+touch "$fake/gh-api-fails"
+red ccccccc 3
+run
+[ "$code" = 1 ] || fail "gh api failing should exit 1, got $code"
+expect_sends 1 "gh api failing"
+rm "$fake/gh-api-fails"
+
+# Green, but neither the reply nor a note of its own can be sent: the green is not lost.
+green ddddddd 4
+touch "$fake/relevo-fails"
+run
+[ "$code" = 1 ] || fail "relevo failing on green should exit 1, got $code"
+[ "$(cat "$state/main-red")" = r_1 ] || fail "a green not sent forgot main-red"
+rm "$fake/relevo-fails"
 
 # Green again: answered once, in the red note's thread.
 run
@@ -154,16 +178,25 @@ expect_last "--via relevo-ci - | @oscar main is green again"
 printf '901\t1\tv1.2.3\thttps://github.com/o/r/actions/runs/901\n' >"$fake/waiting"
 run
 expect_sends 7 "a release waits"
-expect_last "@oscar release v1.2.3 waits for your approval to sign it: Review deployments on https://github.com/o/r/actions/runs/901"
+expect_last "@oscar release \`v1.2.3\` waits for your signing approval: https://github.com/o/r/actions/runs/901 (Review deployments)"
 run
 expect_sends 7 "the release still waits"
+printf '902\t1\tv1.2.4\thttps://github.com/o/r/actions/runs/902\n' >>"$fake/waiting"
+touch "$fake/relevo-fails"
+run
+[ "$code" = 1 ] || fail "relevo failing on a release should exit 1, got $code"
+[ ! -e "$state/signing-902-1" ] || fail "a release not told was remembered"
+rm "$fake/relevo-fails"
+run
+expect_sends 8 "the second release, once relevo works"
+expect_last "@oscar release \`v1.2.4\` waits"
 : >"$fake/waiting"
 run
-expect_sends 7 "the release was signed"
+expect_sends 8 "the releases were signed"
 [ ! -e "$state/signing-901-1" ] || fail "signing-901-1 should be forgotten"
 printf '901\t2\tv1.2.3\thttps://github.com/o/r/actions/runs/901\n' >"$fake/waiting"
 run
-expect_sends 8 "a re-run waits again"
+expect_sends 9 "a re-run waits again"
 : >"$fake/waiting"
 
 # --dry-run: says what it would send, sends and writes nothing.
@@ -171,7 +204,7 @@ red 3333333 9
 rm -rf "$state"
 run --dry-run
 [ "$code" = 0 ] || fail "--dry-run exited $code: $(cat "$fake/err")"
-expect_sends 8 "--dry-run"
+expect_sends 9 "--dry-run"
 grep -q "would send: @oscar main is red" "$fake/err" || fail "--dry-run said: $(cat "$fake/err")"
 [ ! -e "$state" ] || fail "--dry-run wrote $state"
 
