@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `deploy/examples/relevo-ci.sh`: @ci, a bot that tells @oscar once when `main` turns red or a release waits for its signing approval, and answers "Green again" in the same thread when `main` is fixed. With example timers for systemd and launchd; nothing installs it (`deploy/examples/README.md`).
+
 ## 0.9.2 (22-dec-2026)
 
 **Notes show their Markdown: headings, tables, links and quotes.**
